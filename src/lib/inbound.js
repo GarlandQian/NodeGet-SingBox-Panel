@@ -29,9 +29,9 @@ export function emptyInboundForm() {
   return {
     endpointHost: "",
     endpointPort: randomInboundPort(),
-    handshakeHost: "www.amd.com",
+    handshakeHost: "",
     handshakePort: 443,
-    transportHost: "www.amd.com",
+    transportHost: "",
     path: "/",
     serviceName: "grpc",
     uuid: "",
@@ -213,10 +213,7 @@ export function buildSingBoxInbound(protocolId, form) {
         withDefined({
           name: trim(form.label) || "nodeget",
           uuid: trim(form.uuid),
-          flow:
-            protocol.tlsMode === "reality" && protocol.transport === "tcp"
-              ? "xtls-rprx-vision"
-              : undefined,
+          flow: protocol.flow,
         }),
       ],
     };

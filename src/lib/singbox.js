@@ -1,5 +1,5 @@
 import { getProtocol } from "./protocols";
-import { XHTTP_XMUX } from "./xhttp";
+import { XHTTP_XMUX, xhttpHost } from "./xhttp";
 
 export function randomHex(byteLength = 8) {
   const bytes = new Uint8Array(byteLength);
@@ -69,10 +69,12 @@ function appendTransportParams(params, protocol, form) {
   if (!protocol.transport || protocol.transport === "tcp") return;
   if (protocol.transport === "xhttp") {
     params.set("path", form.path || "/");
-    if (form.transportHost) params.set("host", form.transportHost);
-    params.set("mode", "stream-one");
+    const host = xhttpHost(protocol, form);
+    if (host) params.set("host", host);
+    params.set("mode", protocol.xhttpMode);
     params.set("alpn", "h2");
-    params.set("support-x25519mlkem768", "true");
+    params.set("fp", "chrome");
+    if (protocol.tlsMode === "reality") params.set("support-x25519mlkem768", "true");
     params.set("extra", JSON.stringify({ xmux: XHTTP_XMUX }));
     return;
   }
@@ -90,7 +92,7 @@ function buildVlessUri(protocol, form, label) {
   const params = new URLSearchParams();
   params.set("encryption", "none");
   if (protocol.tlsMode === "reality") {
-    if (protocol.transport === "tcp") params.set("flow", "xtls-rprx-vision");
+    if (protocol.flow) params.set("flow", protocol.flow);
     params.set("security", "reality");
     params.set("sni", shareHost(form));
     params.set("fp", "chrome");
@@ -235,13 +237,15 @@ export function buildConnectionDetails(protocolId, form) {
   if (protocol.tlsMode === "cert" || protocol.tlsMode === "reality") {
     if (cleaned.handshakeHost) details.push(["SNI", cleaned.handshakeHost]);
   }
-  if (cleaned.publicKey) details.push(["Public Key", cleaned.publicKey]);
+  if (protocol.tlsMode === "reality" && cleaned.publicKey) details.push(["Public Key", cleaned.publicKey]);
   if (protocol.tlsMode === "reality" && cleaned.shortId) details.push(["Short ID", cleaned.shortId]);
+  if (protocol.flow) details.push(["Flow", protocol.flow]);
   if (protocol.transport && protocol.transport !== "tcp" && cleaned.path) details.push(["Path", cleaned.path]);
   if (protocol.transport === "grpc" && cleaned.serviceName) details.push(["Service Name", cleaned.serviceName]);
   if (protocol.transport === "xhttp") {
-    details.push(["内核", "Xray"], ["Mode", "stream-one"], ["ALPN", "h2"], ["TCP 多路复用", "XMUX"]);
-    if (cleaned.transportHost) details.push(["Host", cleaned.transportHost]);
+    details.push(["内核", "Xray"], ["Mode", protocol.xhttpMode], ["ALPN", "h2"], ["TCP 多路复用", "XMUX"]);
+    const host = xhttpHost(protocol, cleaned);
+    if (host) details.push(["Host", host]);
   }
   if ((protocol.transport === "ws" || protocol.transport === "http" || protocol.transport === "httpupgrade") && cleaned.transportHost) {
     details.push(["Host", cleaned.transportHost]);

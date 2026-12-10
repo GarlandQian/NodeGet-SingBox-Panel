@@ -14,7 +14,8 @@ import {
 import { migrateSingBoxConfigFor114 } from "../src/lib/configMigration.js";
 import { PROTOCOLS } from "../src/lib/protocols.js";
 import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
-import { readNodeIpAddresses, runExecuteTask } from "../src/lib/nodeget.js";
+import { checkRealityDomain, readNodeIpAddresses, runExecuteTask } from "../src/lib/nodeget.js";
+import { REALITY_DOMAIN_GROUPS, normalizeRealityDomain, realityCandidateDomain, setRealityTarget } from "../src/lib/realityTools.js";
 import { buildControlScript, buildUpgradeScript } from "../src/lib/scripts.js";
 import {
   buildShareUri,
@@ -78,9 +79,27 @@ for (let index = 0; index < 512; index += 1) {
   const blankForm = emptyInboundForm();
   assert.ok(blankForm.endpointPort >= 10000 && blankForm.endpointPort <= 65500);
   assert.equal(Number.isInteger(blankForm.endpointPort), true);
-  assert.equal(blankForm.handshakeHost, "www.amd.com");
-  assert.equal(blankForm.transportHost, "www.amd.com");
+  assert.equal(blankForm.handshakeHost, "");
+  assert.equal(blankForm.transportHost, "");
 }
+
+for (const [, domains] of REALITY_DOMAIN_GROUPS) {
+  for (const domain of domains) assert.equal(normalizeRealityDomain(domain), domain);
+}
+assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "www.example.test" }), "www.example.test");
+assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "192.0.2.1" }), "");
+const targetForm = { endpointHost: "192.0.2.9", handshakeHost: "old.example.test", transportHost: "old.example.test" };
+setRealityTarget(targetForm, "new.example.test", 8443);
+assert.deepEqual(targetForm, { endpointHost: "192.0.2.9", handshakeHost: "new.example.test", handshakePort: 8443, transportHost: "new.example.test" });
+targetForm.transportHost = "custom.example.test";
+setRealityTarget(targetForm, "other.example.test");
+assert.equal(targetForm.transportHost, "custom.example.test");
+const checkClient = mockTaskClient({ execute: "NGP_TLS_CHECK=2 0.017120" });
+const checkOptions = { pollIntervalMs: 0, timeoutMs: 100 };
+assert.equal(await checkRealityDomain(checkClient, "token", "uuid", "TEST.Example.", 8443, checkOptions), 17);
+assert.deepEqual(checkClient.calls[0].params.task_type.execute.args.slice(-3), ["reality-check", "test.example", "8443"]);
+await assert.rejects(checkRealityDomain(mockTaskClient({ execute: "NGP_TLS_CHECK=1.1 0.010000" }), "token", "uuid", "test.example", 443, checkOptions), /未协商到 h2/);
+await assert.rejects(checkRealityDomain(checkClient, "token", "uuid", "https://test.example/path", 443), /完整的目标域名/);
 
 const ipTaskClient = mockTaskClient({ ip: ["198.51.100.8", "2001:db8::8"] });
 const nodeAddresses = await readNodeIpAddresses(ipTaskClient, "token", "uuid", {
@@ -125,10 +144,38 @@ assert.equal(formatHostPort("2001:db8::8", 443), "[2001:db8::8]:443");
 
 const startControlScript = buildControlScript("start");
 assert.match(startControlScript, /export NGP_ACTION='start'/);
-assert.match(
-  startControlScript,
-  /start\)\n\s+ngp_migrate_legacy_meta\n\s+ngp_service_enable sing-box\n\s+ngp_service_start sing-box/,
-);
+for (const action of ["start", "restart", "stop", "status"]) {
+  const script = buildControlScript(action);
+  const body = script.slice(script.indexOf("export NGP_ACTION="));
+  const helpers = `
+set -eu
+ngp_root() { if [ "$1" = test ]; then return 0; fi; "$@"; }
+ngp_singbox_bin() { echo fixture_singbox; }
+fixture_singbox() { echo "checking $*"; return 1; }
+ngp_migrate_legacy_meta() { :; }
+ngp_error() { echo "NGP_ERROR=$1"; exit 1; }
+ngp_service_enable() { echo enabled-service; }
+ngp_service_start() { echo started-service; }
+ngp_service_restart() { echo restarted-service; }
+ngp_service_stop() { echo stopped-service; }
+ngp_service_active() { echo inactive; }
+ngp_service_enabled() { echo disabled; }
+ngp_service_manager() { echo systemd; }
+`;
+  const run = (input) => spawnSync("sh", [], { input: input + body, encoding: "utf8" });
+  const result = run(helpers);
+  if (action === "start" || action === "restart") {
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /checking check -c \/etc\/sing-box\/config\.json\nNGP_ERROR=singbox_config_rejected/);
+    assert.doesNotMatch(result.stdout, /-service/);
+    const valid = run(helpers + '\nfixture_singbox() { return 0; }\n');
+    assert.equal(valid.status, 0);
+    assert.ok(valid.stdout.includes(action === "start" ? "enabled-service\nstarted-service" : "restarted-service"));
+  } else {
+    assert.equal(result.status, 0);
+    assert.doesNotMatch(result.stdout, /checking/);
+  }
+}
 
 const upgradeScript = buildUpgradeScript();
 const upgradeSyntax = spawnSync("sh", ["-n"], {

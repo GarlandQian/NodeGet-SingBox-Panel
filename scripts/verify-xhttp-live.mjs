@@ -10,7 +10,7 @@ import dgram from "node:dgram";
 import { once } from "node:events";
 import { emptyInboundForm } from "../src/lib/inbound.js";
 import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
-import { buildXrayConfig, XHTTP_PROTOCOL, XRAY_RELEASE, MIHOMO_BASELINE } from "../src/lib/xray.js";
+import { buildXrayConfig, XHTTP_PROTOCOL, XHTTP_TLS_PROTOCOL, XRAY_RELEASE, MIHOMO_BASELINE } from "../src/lib/xray.js";
 import { buildClashYamlExport } from "../src/lib/exporters.js";
 import { buildShareUri } from "../src/lib/singbox.js";
 
@@ -124,7 +124,9 @@ async function proxyUdp(proxyPort, targetPort) {
 try {
   assert.ok(checked(xrayBin, ["version"]).includes(XRAY_RELEASE.slice(1)), "unexpected Xray baseline");
   assert.ok(checked(mihomoBin, ["-v"]).includes(MIHOMO_BASELINE), "unexpected Mihomo baseline");
-  checked("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=example.test",
+  const certConfig = join(taskDir, "openssl.cnf");
+  writeFileSync(certConfig, "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:example.test\nbasicConstraints=CA:TRUE\n");
+  checked("openssl", ["req", "-config", certConfig, "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=example.test",
     "-keyout", join(taskDir, "key.pem"), "-out", join(taskDir, "cert.pem")]);
   const target = http2.createSecureServer({
     key: readFileSync(join(taskDir, "key.pem")), cert: readFileSync(join(taskDir, "cert.pem")),
@@ -157,15 +159,22 @@ try {
     ...emptyInboundForm(), ...generateLocalRealityKeypair(), endpointPort: port,
     uuid: crypto.randomUUID(), shortId: "714aa95fa4fa765a", handshakeHost: "example.test", transportHost: "example.test", path: "/nodeget-live",
   };
-  const entry = { id: "live", protocolId: XHTTP_PROTOCOL, tag: `nodeget-${XHTTP_PROTOCOL}-${port}`, form };
-  const config = buildXrayConfig([entry]);
+  const certPort = await freePort("::");
+  const entries = [
+    { protocolId: XHTTP_PROTOCOL, tag: `nodeget-${XHTTP_PROTOCOL}-${port}`, form },
+    { protocolId: XHTTP_TLS_PROTOCOL, tag: `nodeget-${XHTTP_TLS_PROTOCOL}-${certPort}`, form: {
+      ...form, endpointPort: certPort, certPath: join(taskDir, "cert.pem"), keyPath: join(taskDir, "key.pem"), transportHost: "",
+    } },
+  ];
+  const config = buildXrayConfig(entries);
   if (process.env.NGP_SMOKE_DEBUG) config.log = { loglevel: "debug" };
   // Bind both address families to loopback while retaining the generated transport settings.
-  config.inbounds[0].listen = "127.0.0.1";
-  config.inbounds.push({ ...structuredClone(config.inbounds[0]), listen: "::1", tag: `${entry.tag}-ipv6` });
-  config.routing.rules[0].inboundTag.push(`${entry.tag}-ipv6`);
-  // Only replace the handshake target with our local TLS fixture, not the protocol settings.
-  for (const inbound of config.inbounds) inbound.streamSettings.realitySettings.target = `127.0.0.1:${targetPort}`;
+  config.inbounds[0].streamSettings.realitySettings.target = `127.0.0.1:${targetPort}`;
+  for (const inbound of [...config.inbounds]) {
+    inbound.listen = "127.0.0.1";
+    config.inbounds.push({ ...inbound, listen: "::1", tag: `${inbound.tag}-ipv6` });
+    config.routing.rules[0].inboundTag.push(`${inbound.tag}-ipv6`);
+  }
   // The release blocks loopback proxy destinations by default. Allow only our fixture here.
   config.outbounds[0].settings.finalRules = [{ action: "allow", ip: ["127.0.0.1/32", "::1/128"] }];
   const configPath = join(taskDir, "xray.json");
@@ -173,12 +182,13 @@ try {
   checked(xrayBin, ["run", "-test", "-config", configPath]);
   const xray = launch(xrayBin, ["run", "-config", configPath]);
   await waitPort(port, xray);
-  for (const host of ["127.0.0.1", "::1"]) {
+  const endpoints = entries.flatMap((entry) => ["127.0.0.1", "::1"].map((host) => ({ host, entry })));
+  for (const { host, entry } of endpoints) {
     let tcpConnections = 0;
     // Observe encrypted client-to-Xray connections without changing HTTP/2 or REALITY traffic.
     const relay = net.createServer((socket) => {
       tcpConnections += 1;
-      const upstream = net.connect({ host, port });
+      const upstream = net.connect({ host, port: entry.form.endpointPort });
       for (const connection of [socket, upstream]) {
         relaySockets.add(connection);
         connection.once("close", () => relaySockets.delete(connection));
@@ -197,14 +207,17 @@ try {
       const clientDir = join(taskDir, `client-${clientPort}`);
       mkdirSync(clientDir);
       const label = "smoke";
-      const clientForm = { ...form, endpointHost: host, endpointPort: relayPort };
+      const clientForm = { ...entry.form, endpointHost: host, endpointPort: relayPort };
       const providerFile = join(clientDir, "uris.txt");
-      writeFileSync(providerFile, buildShareUri(XHTTP_PROTOCOL, clientForm, `${label}-${entry.tag}`), { mode: 0o600 });
+      writeFileSync(providerFile, buildShareUri(entry.protocolId, clientForm, `${label}-${entry.tag}`), { mode: 0o600 });
       const proxyConfig = format === "yaml"
         ? buildClashYamlExport([{ ...entry, form: clientForm }], label)
         : `proxy-providers:\n  local:\n    type: file\n    path: ${JSON.stringify(providerFile)}\nproxy-groups:\n  - name: uri-test\n    type: select\n    use:\n      - local\n`;
       const targetProxy = format === "yaml" ? `${label}-${entry.tag}` : "uri-test";
-      const yaml = proxyConfig +
+      // Mihomo v1.19.33 spells this setting "custom-certifactes"; trust only our temporary fixture.
+      const trust = entry.protocolId === XHTTP_TLS_PROTOCOL
+        ? `tls:\n  custom-certifactes:\n    - ${JSON.stringify(readFileSync(entry.form.certPath, "utf8"))}\n` : "";
+      const yaml = proxyConfig + trust +
         `mixed-port: ${clientPort}\nallow-lan: false\nbind-address: 127.0.0.1\nmode: rule\nlog-level: ${process.env.NGP_SMOKE_DEBUG ? "debug" : "warning"}\nrules:\n  - "MATCH,${targetProxy}"\n`;
       const clientPath = join(taskDir, `mihomo-${clientPort}.yaml`);
       writeFileSync(clientPath, yaml, { mode: 0o600 });
@@ -230,7 +243,7 @@ try {
       mihomo.kill("SIGTERM");
       await once(mihomo, "exit");
       children.delete(mihomo);
-      console.log(`verified real Mihomo -> XHTTP/REALITY -> Xray: ${host}, ${format}, HTTP/2 stream-one, TCP + UDP, ${concurrentRequests} concurrent streams / ${usedConnections} TCP connections`);
+      console.log(`verified real Mihomo -> ${entry.protocolId} -> Xray: ${host}, ${format}, TCP + UDP, ${concurrentRequests} concurrent streams / ${usedConnections} TCP connections`);
     }
   }
 } catch (error) {

@@ -16,7 +16,7 @@ export const FIELD_DEFS = {
     key: "handshakeHost",
     label: "SNI / 域名",
     type: "text",
-    placeholder: "www.amd.com",
+    placeholder: "proxy.example.com",
   },
   handshakePort: {
     key: "handshakePort",
@@ -29,7 +29,7 @@ export const FIELD_DEFS = {
     key: "transportHost",
     label: "Host",
     type: "text",
-    placeholder: "www.amd.com",
+    placeholder: "proxy.example.com",
   },
   path: {
     key: "path",
@@ -158,16 +158,30 @@ export const PROTOCOLS = [
     engine: "xray",
     family: "vless",
     transport: "xhttp",
+    xhttpMode: "stream-one",
     tlsMode: "reality",
     secretKind: "uuid-reality",
     fields: ["endpointHost", "endpointPort", "handshakeHost", "handshakePort", "transportHost", "path", "uuid", "shortId"],
     requiredFields: ["endpointHost", "endpointPort", "handshakeHost", "handshakePort", "path", "uuid", "shortId"],
   },
   {
+    id: "vless-xhttp-tls",
+    label: "VLESS-XHTTP-TLS (Xray)",
+    engine: "xray",
+    family: "vless",
+    transport: "xhttp",
+    xhttpMode: "packet-up",
+    tlsMode: "cert",
+    secretKind: "uuid",
+    fields: [...VLESS_BASE_FIELDS, ...VLESS_TLS_FIELDS, ...VLESS_TRANS_FIELDS],
+    requiredFields: [...VLESS_BASE_FIELDS, ...VLESS_TLS_FIELDS, "path"],
+  },
+  {
     id: "vless-reality",
-    label: "VLESS-REALITY",
+    label: "VLESS-RAW/TCP-REALITY-Vision (sing-box)",
     family: "vless",
     transport: "tcp",
+    flow: "xtls-rprx-vision",
     tlsMode: "reality",
     secretKind: "uuid-reality",
     fields: [
@@ -189,7 +203,7 @@ export const PROTOCOLS = [
   },
   {
     id: "vless-http2-reality",
-    label: "VLESS-HTTP2-REALITY",
+    label: "VLESS-HTTP2-REALITY (sing-box)",
     family: "vless",
     transport: "http",
     tlsMode: "reality",
@@ -648,11 +662,17 @@ export const PROTOCOLS = [
 
 export const PROTOCOL_GROUPS = [
   {
-    label: "VLESS",
+    label: "VLESS · REALITY",
     protocols: [
       "vless-xhttp-reality",
       "vless-reality",
       "vless-http2-reality",
+    ],
+  },
+  {
+    label: "VLESS · TLS",
+    protocols: [
+      "vless-xhttp-tls",
       "vless-ws-tls",
       "vless-h2-tls",
       "vless-grpc-tls",

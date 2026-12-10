@@ -87,8 +87,38 @@ export function parseRealityTargetOutput(output) {
   };
 }
 
+export const REALITY_DOMAIN_GROUPS = [
+  ["通用", ["addons.mozilla.org", "www.gentoo.org"]],
+  ["中国香港", ["www.hku.hk", "www.cityu.edu.hk"]],
+  ["中国台湾", ["www.evaair.com", "www.asus.com"]],
+  ["日本", ["www.sony.jp", "www.honda.co.jp"]],
+  ["新加坡", ["www.nus.edu.sg", "www.smu.edu.sg"]],
+  ["韩国", ["www.naver.com", "www.koreanair.com"]],
+  ["美国", ["www.stanford.edu", "www.harvard.edu"]],
+  ["加拿大", ["www.utoronto.ca", "www.ubc.ca"]],
+  ["英国", ["www.cam.ac.uk", "www.arm.com"]],
+  ["欧洲大陆", ["www.tudelft.nl", "www.kth.se"]],
+];
+
 export function normalizeRealityDomain(value) {
-  return String(value || "")
-    .trim()
-    .replace(/^\*\./, "");
+  const domain = String(value || "").trim().toLowerCase().replace(/\.$/, "");
+  const labels = domain.split(".");
+  const labelPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  return domain.length <= 253 && labels.length >= 2 && /[a-z]/.test(labels.at(-1)) &&
+    labels.every((label) => labelPattern.test(label)) ? domain : "";
+}
+
+export function realityCandidateDomain({ certDomain, origin }) {
+  const name = normalizeRealityDomain(origin);
+  const cert = String(certDomain || "").trim().toLowerCase();
+  if (cert.startsWith("*.")) {
+    return name && name.slice(name.indexOf(".") + 1) === normalizeRealityDomain(cert.slice(2)) ? name : "";
+  }
+  return normalizeRealityDomain(cert) || name;
+}
+
+export function setRealityTarget(form, domain, port = form.handshakePort) {
+  if (!form.transportHost || form.transportHost === form.handshakeHost) form.transportHost = domain;
+  form.handshakeHost = domain;
+  form.handshakePort = port;
 }

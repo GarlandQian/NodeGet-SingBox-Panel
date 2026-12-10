@@ -1,6 +1,6 @@
 import { buildShareUri } from "./singbox";
 import { getProtocol } from "./protocols";
-import { MIHOMO_XHTTP_REUSE_SETTINGS } from "./xhttp";
+import { MIHOMO_XHTTP_REUSE_SETTINGS, xhttpHost } from "./xhttp";
 
 function compactObject(object) {
   return Object.fromEntries(
@@ -67,7 +67,7 @@ function inboundToClashProxy(inbound, fallbackLabel) {
     if (protocol.tlsMode === "reality") {
       proxy.servername = form.handshakeHost;
       proxy["client-fingerprint"] = "chrome";
-      if (protocol.transport === "tcp") proxy.flow = "xtls-rprx-vision";
+      if (protocol.flow) proxy.flow = protocol.flow;
       proxy["reality-opts"] = {
         "public-key": form.publicKey,
         "short-id": form.shortId,
@@ -79,14 +79,16 @@ function inboundToClashProxy(inbound, fallbackLabel) {
       proxy.network = "tcp";
     } else if (protocol.transport === "xhttp") {
       proxy.network = "xhttp";
+      const host = xhttpHost(protocol, form);
       proxy.alpn = ["h2"];
+      proxy["client-fingerprint"] = "chrome";
       proxy["packet-encoding"] = "xudp";
-      proxy["reality-opts"]["support-x25519mlkem768"] = true;
+      if (protocol.tlsMode === "reality") proxy["reality-opts"]["support-x25519mlkem768"] = true;
       proxy["xhttp-opts"] = {
         path: form.path || "/",
-        mode: "stream-one",
+        mode: protocol.xhttpMode,
         "reuse-settings": { ...MIHOMO_XHTTP_REUSE_SETTINGS },
-        ...(form.transportHost ? { host: form.transportHost } : {}),
+        ...(host ? { host } : {}),
       };
     } else if (protocol.transport === "ws") {
       proxy.network = "ws";
@@ -341,7 +343,7 @@ export function buildSingboxOutboundsExport(inbounds, label) {
           utls: { enabled: true, fingerprint: "chrome" },
           reality: { enabled: true, public_key: form.publicKey, short_id: form.shortId },
         };
-        if (protocol.transport === "tcp") out.flow = "xtls-rprx-vision";
+        if (protocol.flow) out.flow = protocol.flow;
       } else if (protocol.tlsMode === "cert") {
         out.tls = { enabled: true, server_name: form.handshakeHost };
       }

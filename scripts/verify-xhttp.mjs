@@ -9,7 +9,7 @@ import { getEntryEngine } from "../src/lib/protocols.js";
 import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
 import { buildShareUri } from "../src/lib/singbox.js";
 import { buildClashYamlExport, buildSingboxOutboundsExport } from "../src/lib/exporters.js";
-import { buildXrayConfig, buildXrayInbound, XHTTP_PROTOCOL, validateXhttpShareUri } from "../src/lib/xray.js";
+import { buildXrayConfig, buildXrayInbound, XHTTP_PROTOCOL, XHTTP_TLS_PROTOCOL, validateXhttpShareUri } from "../src/lib/xray.js";
 import { buildXrayDeployScript, buildXrayControlScript, buildReadStateScript, buildUninstallScript } from "../src/lib/scripts.js";
 import { makeMeta, parseReadStateOutput, parseXrayOutput, parseConfirmedXrayOutput, redactStateOutput } from "../src/lib/state.js";
 import { parseNextHopUri } from "../src/lib/nextHop.js";
@@ -19,7 +19,7 @@ import { mockExecuteClient } from "./execute-fixture.mjs";
 
 const form = {
   ...emptyInboundForm(), ...generateLocalRealityKeypair(),
-  endpointHost: "2001:db8::8", endpointPort: 23456,
+  endpointHost: "2001:db8::8", endpointPort: 23456, handshakeHost: "nodeget.example.test", transportHost: "nodeget.example.test",
   uuid: "8099ce00-9d8f-4c7b-bf21-4f7c050082a3", shortId: "714aa95fa4fa765a", path: "/nodeget-test",
 };
 const entry = { id: "xhttp-test", protocolId: XHTTP_PROTOCOL, tag: `nodeget-${XHTTP_PROTOCOL}-${form.endpointPort}`, form };
@@ -33,7 +33,7 @@ assert.equal(inbound.port, 23456);
 assert.equal(inbound.settings.clients[0].flow, undefined);
 assert.equal(inbound.settings.decryption, "none");
 assert.deepEqual(inbound.streamSettings.xhttpSettings, { path: form.path, mode: "stream-one", host: form.transportHost });
-assert.equal(inbound.streamSettings.realitySettings.target, "www.amd.com:443");
+assert.equal(inbound.streamSettings.realitySettings.target, "nodeget.example.test:443");
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, nextHopEnabled: true }), /不支持下一跳/);
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, shortId: "123" }), /Short ID/);
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, privateKey: "invalid" }), /私钥/);
@@ -70,6 +70,32 @@ assert.match(yaml, /support-x25519mlkem768: true/);
 assert.match(yaml, /reuse-settings:\n\s+max-connections: 3\n\s+h-max-reusable-secs: 1800-3000/);
 assert.doesNotMatch(yaml, /download-settings:|smux:|h-max-request-times:/);
 assert.doesNotMatch(yaml, /flow:/);
+
+const certForm = { ...form, endpointPort: 2053, shortId: "", privateKey: "", publicKey: "",
+  handshakeHost: "cdn.example.test", handshakePort: "", transportHost: "", certPath: "/srv/tls/chain.pem", keyPath: "/srv/tls/key.pem" };
+const certEntry = { id: "tls", protocolId: XHTTP_TLS_PROTOCOL, tag: `nodeget-${XHTTP_TLS_PROTOCOL}-2053`, form: certForm };
+const certConfig = buildXrayConfig([entry, certEntry]);
+const certStream = certConfig.inbounds[1].streamSettings;
+assert.equal(certStream.security, "tls");
+assert.equal(certStream.realitySettings, undefined);
+assert.equal(certStream.xhttpSettings.mode, "packet-up");
+assert.deepEqual(certStream.tlsSettings.certificates, [{ certificateFile: certForm.certPath, keyFile: certForm.keyPath }]);
+assert.deepEqual(buildXrayConfig([entry], certConfig, [entry, certEntry]).inbounds, [inbound]);
+assert.throws(() => buildXrayInbound(XHTTP_TLS_PROTOCOL, { ...certForm, keyPath: "key.pem" }), /绝对路径/);
+const certUri = buildShareUri(XHTTP_TLS_PROTOCOL, certForm);
+validateXhttpShareUri(certUri);
+const certParams = new URL(certUri).searchParams;
+assert.equal(certParams.get("host"), certForm.handshakeHost);
+assert.equal(certParams.get("security"), "tls");
+assert.equal(certParams.get("mode"), "packet-up");
+assert.doesNotMatch(certUri, /pbk=|sid=|support-x25519|key.pem|chain.pem/);
+assert.throws(() => validateXhttpShareUri(certUri.replace("packet-up", "stream-one")));
+assert.throws(() => validateXhttpShareUri(certUri.replace("security=tls", "security=none")));
+const certYaml = buildClashYamlExport([certEntry], "test");
+assert.match(certYaml, /mode: packet-up/);
+assert.match(certYaml, /host: cdn\.example\.test/);
+assert.doesNotMatch(certYaml, /reality-opts|skip-cert-verify: true|key.pem|chain.pem/);
+assert.throws(() => buildSingboxOutboundsExport([certEntry], "test"), /不支持 XHTTP/);
 
 const config = buildXrayConfig([entry]);
 assert.equal(config.outbounds[0].streamSettings.sockopt.domainStrategy, "UseIPv4v6");

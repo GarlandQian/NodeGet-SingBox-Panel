@@ -1,10 +1,45 @@
 <script setup>
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { getProtocolFields } from "@/lib/protocols";
+import { REALITY_DOMAIN_GROUPS, setRealityTarget } from "@/lib/realityTools";
 import { describeNextHopUri } from "@/lib/nextHop";
 import { useSingboxPanel } from "@/composables/useSingboxPanel";
 
-const { protocol, selectedProtocolId, form, validation, regenSecret } = useSingboxPanel();
+const { protocol, selectedProtocolId, selectedInboundId, selectedUuid, form, validation, regenSecret, verifyCurrentRealityTarget } = useSingboxPanel();
+const checkingTarget = ref(false);
+const targetResult = ref("");
+let targetCheck;
+
+function resetTargetCheck() {
+  targetCheck?.abort();
+  checkingTarget.value = false;
+  targetResult.value = "";
+}
+watch([selectedUuid, selectedInboundId, selectedProtocolId, () => form.handshakeHost, () => form.handshakePort], resetTargetCheck, { flush: "sync" });
+onBeforeUnmount(resetTargetCheck);
+
+function chooseTarget(event) {
+  if (event.target.value) {
+    setRealityTarget(form, event.target.value);
+    onChange("handshakeHost");
+    event.target.value = "";
+  }
+}
+
+async function checkTarget() {
+  resetTargetCheck();
+  const controller = new AbortController();
+  targetCheck = controller;
+  checkingTarget.value = true;
+  try {
+    const elapsed = await verifyCurrentRealityTarget(controller.signal);
+    if (!controller.signal.aborted) targetResult.value = `证书有效 · TLS 1.3 · HTTP/2 · 建连 ${elapsed} ms`;
+  } catch (error) {
+    if (!controller.signal.aborted) targetResult.value = `检查失败：${error.message}`;
+  } finally {
+    if (!controller.signal.aborted) checkingTarget.value = false;
+  }
+}
 
 const fields = computed(() => getProtocolFields(selectedProtocolId.value));
 const extraFields = computed(() =>
@@ -94,7 +129,7 @@ function fieldError(key) {
     <div v-if="protocol?.tlsMode !== 'none'" class="panel-grid">
       <label class="field">
         <span class="field-label">
-          SNI / 域名
+          {{ protocol?.tlsMode === 'reality' ? 'REALITY 握手目标 / SNI' : 'SNI / 域名' }}
           <span v-if="isRequired('handshakeHost')" class="required-star">*</span>
         </span>
         <input
@@ -102,7 +137,7 @@ function fieldError(key) {
           class="input"
           :class="{ 'has-error': fieldError('handshakeHost') }"
           type="text"
-          placeholder="www.amd.com"
+          :placeholder="protocol?.tlsMode === 'cert' ? 'proxy.example.com' : '输入域名或从下方选择'"
           @input="onChange('handshakeHost')"
           @blur="onBlur('handshakeHost')"
         />
@@ -131,6 +166,21 @@ function fieldError(key) {
       </label>
     </div>
 
+    <div v-if="protocol?.tlsMode === 'reality'" class="field">
+      <div class="panel-grid">
+        <select class="select" aria-label="按地区选择 REALITY 候选域名" @change="chooseTarget">
+          <option value="">按机房地区选择候选域名</option>
+          <optgroup v-for="[region, domains] in REALITY_DOMAIN_GROUPS" :key="region" :label="region">
+            <option v-for="domain in domains" :key="domain" :value="domain">{{ domain }}</option>
+          </optgroup>
+        </select>
+        <button class="button" :disabled="checkingTarget || !selectedUuid || !form.handshakeHost" @click="checkTarget">
+          {{ checkingTarget ? '正在验证…' : '从当前节点验证域名' }}
+        </button>
+      </div>
+      <div v-if="targetResult" class="field-hint" role="status">{{ targetResult }}</div>
+    </div>
+
     <div class="panel-grid">
       <label v-for="field in extraFields" :key="field.key" class="field">
         <span class="field-label">
@@ -145,7 +195,7 @@ function fieldError(key) {
           :type="field.type"
           :min="field.min"
           :max="field.max"
-          :placeholder="field.placeholder"
+          :placeholder="protocol?.xhttpMode === 'packet-up' && field.key === 'transportHost' ? '默认使用 SNI 域名' : field.placeholder"
           @input="onChange(field.key)"
           @blur="onBlur(field.key)"
         />
@@ -168,7 +218,8 @@ function fieldError(key) {
     </div>
 
     <div v-if="protocol?.engine === 'xray'" class="field-hint">
-      Xray 独立服务 · REALITY · HTTP/2（TCP）· stream-one。导出默认启用原生 TCP 多路复用，仅直连、本机直出。
+      <template v-if="protocol.tlsMode === 'cert'">XHTTP 使用证书 TLS 和 packet-up。经 CDN 连接时，地址填 CDN 入口，SNI 填自己的代理域名，证书和私钥填节点上的文件路径。Host 留空时使用 SNI。</template>
+      <template v-else>XHTTP 使用 REALITY 和 stream-one 直连节点。</template>
     </div>
     <section v-else class="next-hop-section">
       <label class="next-hop-toggle">

@@ -20,6 +20,8 @@ import {
   parseConfirmedXrayOutput,
 } from "./state";
 import { wrapExecuteCommand, validateExecuteRecord, collectSensitiveValues } from "./execution";
+import { normalizeRealityDomain } from "./realityTools";
+import realityCheckScript from "./scripts/reality_check.sh?raw";
 
 export function createNodegetClient() {
   return new WebSocketRPCClient(resolveWsOrigin());
@@ -258,6 +260,17 @@ export async function runRealityScan(client, token, uuid, params, options = {}) 
     ...options,
   });
   return { rawOutput: result.output };
+}
+
+export async function checkRealityDomain(client, token, uuid, domain, port, options = {}) {
+  const host = normalizeRealityDomain(domain);
+  if (!host) throw new Error("请输入完整的目标域名");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("请输入有效的握手端口");
+  const result = await runExecuteTask(client, token, uuid, "sh", ["-c", realityCheckScript, "reality-check", host, String(port)], { timeoutMs: 30000, ...options });
+  const match = result.output.trim().match(/^NGP_TLS_CHECK=(none|\d+(?:\.\d+)?) (\d+(?:\.\d+)?)$/);
+  if (!match) throw new Error("节点未返回完整的 TLS 检查结果");
+  if (Number(match[1]) !== 2) throw new Error("TLS 1.3 和证书校验通过，此目标未协商到 h2");
+  return Math.round(Number(match[2]) * 1000);
 }
 
 export async function applyPortJump(client, token, uuid, payload, options = {}) {

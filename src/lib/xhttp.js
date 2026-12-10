@@ -9,3 +9,7 @@ export const MIHOMO_XHTTP_REUSE_SETTINGS = Object.freeze({
   "max-connections": String(XHTTP_XMUX.maxConnections),
   "h-max-reusable-secs": XHTTP_XMUX.hMaxReusableSecs,
 });
+
+export function xhttpHost(protocol, form) {
+  return form.transportHost?.trim() || (protocol.tlsMode === "cert" ? form.handshakeHost?.trim() : "");
+}

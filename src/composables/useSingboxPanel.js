@@ -14,16 +14,17 @@ import {
   makeInboundTag,
 } from "@/lib/inbound";
 import { redactStateOutput } from "@/lib/state";
-import { validateXhttpForm, validateXhttpShareUri, XRAY_RELEASE } from "@/lib/xray";
+import { validateXhttpForm, validateXhttpShareUri, XHTTP_TLS_PROTOCOL, XRAY_RELEASE } from "@/lib/xray";
 import { parseNextHopUri } from "@/lib/nextHop";
 import { buildEngineDeployment, assertPortAvailable } from "@/lib/deployment";
 import { migrateSingBoxConfigFor114 } from "@/lib/configMigration";
-import { normalizeRealityDomain, parseRealityTargetOutput } from "@/lib/realityTools";
+import { realityCandidateDomain, setRealityTarget, parseRealityTargetOutput } from "@/lib/realityTools";
 import { generateLocalRealityKeypair } from "@/lib/realityKeypair";
 import { canonicalPortJumpRange, parsePortJumpRange, toIptablesMultiportSpec } from "@/lib/portJump";
 import {
   applyPortJump,
   controlSingboxService,
+  checkRealityDomain,
   createNodegetClient,
   deployNodeState,
   deployXrayState,
@@ -280,6 +281,7 @@ function errorMessage(error) {
     xray_unsupported_arch: "当前节点架构不受 Xray 官方发布包支持",
     xray_unsupported_service_manager: "Xray 首版需要 systemd 或 OpenRC 服务管理器",
     xray_config_missing: "尚无 Xray 配置，请先添加 XHTTP 入站",
+    singbox_config_rejected: "sing-box 配置检查失败，请在节点状态中查看检查结果后再启动或重启",
     xray_service_start_failed: "Xray 启动/重启后状态异常，请重新读取节点状态和检查服务日志",
   };
   const friendly = Object.entries(errors).find(([code]) => raw.includes(code))?.[1];
@@ -415,6 +417,7 @@ function parsePort(value, label) {
 }
 
 function selectProtocol(id) {
+  const previous = selectedProtocolId.value;
   selectedProtocolId.value = id;
   if (getProtocolEngine(id) === "xray") {
     form.nextHopEnabled = false;
@@ -422,6 +425,16 @@ function selectProtocol(id) {
   }
   validation.reset();
   if (!isEditing.value) {
+    if (id === XHTTP_TLS_PROTOCOL && previous !== id) {
+      form.endpointPort = 2053;
+      if (getProtocol(previous)?.tlsMode === "reality") {
+        form.handshakeHost = "";
+        form.transportHost = "";
+      }
+      form.shortId = "";
+      form.privateKey = "";
+      form.publicKey = "";
+    }
     if (getProtocol(id)?.tlsMode === "reality") {
       form.privateKey = "";
       form.publicKey = "";
@@ -651,7 +664,7 @@ function validatePortJumpForm(formSnapshot, protocolId, port) {
 
 function validateNextHopForm(formSnapshot, protocolId = selectedProtocolId.value) {
   if (getProtocolEngine(protocolId) === "xray") {
-    validateXhttpForm(formSnapshot);
+    validateXhttpForm(formSnapshot, protocolId);
     return;
   }
   if (formSnapshot.nextHopEnabled !== true) return;
@@ -1135,17 +1148,19 @@ async function runRealityScanAction() {
 }
 
 function applyRealityCandidate(candidate) {
-  const domain = normalizeRealityDomain(candidate.certDomain || candidate.origin);
-  if (candidate.ip) form.endpointHost = candidate.ip;
-  if (domain) {
-    form.handshakeHost = domain;
-    form.transportHost = domain;
-  }
-  form.handshakePort = Number(realityForm.port || form.handshakePort || 443);
+  const domain = realityCandidateDomain(candidate);
+  if (!domain) return showNotification("候选缺少可用的具体域名，请手动填写握手目标", "warning");
   if (protocol.value?.tlsMode !== "reality") {
-    selectedProtocolId.value = "vless-reality";
+    if (isEditing.value) return showNotification("请先选择 REALITY 入站", "warning");
+    selectProtocol("vless-reality");
   }
-  showNotification("候选已填入入站表单");
+  setRealityTarget(form, domain, Number(realityResult.value?.scan_port || 443));
+  showNotification(`已填入 REALITY 握手目标 ${domain}`);
+}
+
+function verifyCurrentRealityTarget(signal) {
+  return checkRealityDomain(client, requireToken(), requireSelectedUuid(),
+    form.handshakeHost, Number(form.handshakePort), { signal });
 }
 
 async function copyUri() {
@@ -1394,6 +1409,8 @@ function downloadExport(formatId) {
 
 function watchNode() {
   watch(selectedUuid, () => {
+    realityResult.value = null;
+    realityError.value = "";
     stateReady.value = false;
     baseConfig.value = null;
     baseConfigSha256.value = "";
@@ -1493,6 +1510,7 @@ export function useSingboxPanel() {
     uninstallAll,
     runRealityScanAction,
     applyRealityCandidate,
+    verifyCurrentRealityTarget,
     copyUri,
     copyAllUris,
     toggleBatchMode,

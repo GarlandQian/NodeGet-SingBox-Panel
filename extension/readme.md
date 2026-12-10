@@ -5,7 +5,7 @@
 ## 支持
 
 - 添加 VLESS Reality / HTTP2 Reality
-- 按需安装独立 Xray，添加 VLESS + XHTTP + REALITY（HTTP/2、stream-one），提供 URI 和 Mihomo YAML
+- 按需安装独立 Xray，添加 XHTTP + REALITY（直连、stream-one）和 XHTTP + TLS（证书、packet-up），提供 URI 和 Mihomo YAML
 - 添加 VLESS、VMess、Trojan 的 WS / H2 / gRPC / HTTPUpgrade 等常见组合
 - 添加 Shadowsocks、TUIC、Hysteria2、AnyTLS、SOCKS
 - 为单个入站设置下一跳节点 URI，并按入站独立路由
@@ -30,11 +30,12 @@
 - 升级前的配置备份为 `/etc/sing-box/config.json.nodeget-pre-upgrade.bak`
 - 已存在的 systemd/OpenRC `sing-box` 服务定义不会被面板覆盖
 - “移除面板配置”只删除面板管理的入站、下一跳出站/路由和端口跳跃，不卸载程序或删除其他配置
-- 服务名使用 `sing-box`
+- 在面板手动启动或重启 sing-box 前，先用节点上的内核检查面板配置
 - XHTTP 使用面板专属 `nodeget-xray` 服务，不接管系统已有 Xray；支持独立状态读取、服务控制、配置检查、更新及失败回滚
-- XHTTP 服务端固定基线 Xray v26.10.21，客户端联调基线 Mihomo v1.19.33；导出已包含必需的 `support-x25519mlkem768=true` 兼容参数
-- XHTTP 首版仅直连、本机直出，不支持下一跳、CDN/反代、上下行分离、证书 TLS 或 HTTP/3；sing-box 格式无法导出 XHTTP
+- XHTTP 服务端固定基线 Xray v26.10.21，客户端联调基线 Mihomo v1.19.33；REALITY 导出已包含必需的 `support-x25519mlkem768=true` 兼容参数
+- 经 CDN 接入可选 XHTTP + TLS，填写 CDN 入口、代理域名和节点上的证书链与私钥路径。默认端口 2053，Host 留空时沿用 SNI。两种 XHTTP 模式均为本机出站
 - XHTTP 预检使用真实内核支持的 `config.stage.json`；任务回传、进程退出码和操作后置状态分别校验，缺失回执或执行失败时不将候选配置标记为已部署，错误详情会脱敏显示
 - VLESS Reality 密钥在添加配置时由面板本地生成
+- REALITY 握手域名支持按机房地区选择和手动输入，可从当前节点验证证书、TLS 1.3、HTTP/2 并查看建连耗时
 - Reality 目标筛选会在节点 cache 目录下载 RealiTLScanner 和 RealityChecker
 - Reality 目标筛选只对用户输入的目标运行，不会自动生成扫描范围

@@ -2,7 +2,7 @@
 import { ref } from "vue";
 import { useSingboxPanel } from "@/composables/useSingboxPanel";
 
-const { connectionInfo, allShareUris, copyAllUris, downloadExport, inbounds, serviceEngine } =
+const { connectionInfo, allShareUris, copyAllUris, downloadExport, inbounds, serviceEngine, protocol } =
   useSingboxPanel();
 
 const exportOpen = ref(false);
@@ -60,7 +60,7 @@ function exportAs(format) {
         </div>
         <pre class="output-box compact">{{ connectionInfo?.uri || "等待填写完成后自动生成" }}</pre>
         <p v-if="serviceEngine === 'xray'" class="field-hint">
-          XHTTP 已配置原生 TCP 多路复用，联调基线为 Mihomo v1.19.33。URI 需保留 extra 中的 xmux 和 support-x25519mlkem768=true；若导入器丢失参数，请改用 Mihomo YAML。sing-box 不支持此节点。
+          XHTTP URI 需保留 mode 和 extra 中的 xmux。<template v-if="protocol?.tlsMode === 'reality'">REALITY 还需保留 support-x25519mlkem768=true。</template>导入器丢失参数时可使用 Mihomo YAML。
         </p>
       </div>
     </div>
