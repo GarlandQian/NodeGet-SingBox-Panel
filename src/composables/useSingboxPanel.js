@@ -12,6 +12,7 @@ import {
   emptyInboundForm,
   makeInboundId,
   makeInboundTag,
+  randomInboundPort,
 } from "@/lib/inbound";
 import { redactStateOutput } from "@/lib/state";
 import { validateXhttpForm, validateXhttpShareUri, XHTTP_TLS_PROTOCOL, XRAY_RELEASE } from "@/lib/xray";
@@ -25,6 +26,7 @@ import {
   applyPortJump,
   controlSingboxService,
   checkRealityDomain,
+  checkRealityDomains,
   createNodegetClient,
   deployNodeState,
   deployXrayState,
@@ -200,6 +202,8 @@ const isEditing = computed(() => selectedInboundId.value != null);
 const serviceEngine = computed(() => getProtocolEngine(selectedProtocolId.value));
 const serviceLabel = computed(() => serviceEngine.value === "xray" ? "Xray" : "sing-box");
 
+const currentNodeAddress = computed(() => nodeAddressMap.value[selectedUuid.value] || "");
+
 const currentNodeName = computed(() => {
   const name = nodeNameMap.value[selectedUuid.value];
   if (name) return name;
@@ -281,11 +285,14 @@ function errorMessage(error) {
     xray_unsupported_arch: "当前节点架构不受 Xray 官方发布包支持",
     xray_unsupported_service_manager: "Xray 首版需要 systemd 或 OpenRC 服务管理器",
     xray_config_missing: "尚无 Xray 配置，请先添加 XHTTP 入站",
-    singbox_config_rejected: "sing-box 配置检查失败，请在节点状态中查看检查结果后再启动或重启",
+    singbox_config_rejected: "sing-box 配置检查失败，未执行启动或重启",
     xray_service_start_failed: "Xray 启动/重启后状态异常，请重新读取节点状态和检查服务日志",
   };
   const friendly = Object.entries(errors).find(([code]) => raw.includes(code))?.[1];
-  return friendly && raw.includes("xray_config_rejected") ? `${friendly}\n${raw}` : friendly || raw;
+  if (friendly && (raw.includes("xray_config_rejected") || raw.includes("singbox_config_rejected"))) {
+    return `${friendly}\n${raw}`;
+  }
+  return friendly || raw;
 }
 
 function upgradeErrorMessage(error) {
@@ -418,24 +425,40 @@ function parsePort(value, label) {
 
 function selectProtocol(id) {
   const previous = selectedProtocolId.value;
+  const prevProtocol = getProtocol(previous);
+  const nextProtocol = getProtocol(id);
   selectedProtocolId.value = id;
   if (getProtocolEngine(id) === "xray") {
     form.nextHopEnabled = false;
     form.nextHopUri = "";
   }
   validation.reset();
-  if (!isEditing.value) {
-    if (id === XHTTP_TLS_PROTOCOL && previous !== id) {
+  if (!isEditing.value && previous !== id) {
+    if (id === XHTTP_TLS_PROTOCOL) {
       form.endpointPort = 2053;
-      if (getProtocol(previous)?.tlsMode === "reality") {
-        form.handshakeHost = "";
-        form.transportHost = "";
-      }
+    } else if (previous === XHTTP_TLS_PROTOCOL && Number(form.endpointPort) === 2053) {
+      form.endpointPort = randomInboundPort();
+    }
+    if (
+      (prevProtocol?.tlsMode === "reality" && nextProtocol?.tlsMode === "cert") ||
+      (prevProtocol?.tlsMode === "cert" && nextProtocol?.tlsMode === "reality")
+    ) {
+      form.handshakeHost = "";
+      form.transportHost = "";
+    }
+    if (nextProtocol?.tlsMode === "cert") {
       form.shortId = "";
       form.privateKey = "";
       form.publicKey = "";
-    }
-    if (getProtocol(id)?.tlsMode === "reality") {
+      if (id === XHTTP_TLS_PROTOCOL) {
+        if (form.certPath === "/etc/sing-box/fullchain.pem") form.certPath = "";
+        if (form.keyPath === "/etc/sing-box/privkey.pem") form.keyPath = "";
+      } else {
+        if (!form.certPath) form.certPath = "/etc/sing-box/fullchain.pem";
+        if (!form.keyPath) form.keyPath = "/etc/sing-box/privkey.pem";
+      }
+    } else if (nextProtocol?.tlsMode === "reality") {
+      form.handshakePort = 443;
       form.privateKey = "";
       form.publicKey = "";
       form.shortId = randomHex(8);
@@ -1154,13 +1177,22 @@ function applyRealityCandidate(candidate) {
     if (isEditing.value) return showNotification("请先选择 REALITY 入站", "warning");
     selectProtocol("vless-reality");
   }
-  setRealityTarget(form, domain, Number(realityResult.value?.scan_port || 443));
+  setRealityTarget(form, domain, Number(realityResult.value?.scan_port || 443), selectedProtocolId.value);
+  validation.validateField(form, selectedProtocolId.value, "handshakeHost");
+  if (protocol.value?.requiredFields?.includes("transportHost")) {
+    validation.validateField(form, selectedProtocolId.value, "transportHost");
+  }
+  activeTab.value = "inbound";
   showNotification(`已填入 REALITY 握手目标 ${domain}`);
 }
 
 function verifyCurrentRealityTarget(signal) {
   return checkRealityDomain(client, requireToken(), requireSelectedUuid(),
     form.handshakeHost, Number(form.handshakePort), { signal });
+}
+
+function verifyRealityTargets(targets, signal) {
+  return checkRealityDomains(client, requireToken(), requireSelectedUuid(), targets, { signal });
 }
 
 async function copyUri() {
@@ -1488,6 +1520,7 @@ export function useSingboxPanel() {
     // computeds
     protocol,
     isEditing,
+    currentNodeAddress,
     currentNodeName,
     filteredNodes,
     selectedProtocolLabel,
@@ -1511,6 +1544,7 @@ export function useSingboxPanel() {
     runRealityScanAction,
     applyRealityCandidate,
     verifyCurrentRealityTarget,
+    verifyRealityTargets,
     copyUri,
     copyAllUris,
     toggleBatchMode,

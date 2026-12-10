@@ -1,45 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed } from "vue";
 import { getProtocolFields } from "@/lib/protocols";
-import { REALITY_DOMAIN_GROUPS, setRealityTarget } from "@/lib/realityTools";
 import { describeNextHopUri } from "@/lib/nextHop";
 import { useSingboxPanel } from "@/composables/useSingboxPanel";
+import RealityTargetField from "@/components/RealityTargetField.vue";
 
-const { protocol, selectedProtocolId, selectedInboundId, selectedUuid, form, validation, regenSecret, verifyCurrentRealityTarget } = useSingboxPanel();
-const checkingTarget = ref(false);
-const targetResult = ref("");
-let targetCheck;
-
-function resetTargetCheck() {
-  targetCheck?.abort();
-  checkingTarget.value = false;
-  targetResult.value = "";
-}
-watch([selectedUuid, selectedInboundId, selectedProtocolId, () => form.handshakeHost, () => form.handshakePort], resetTargetCheck, { flush: "sync" });
-onBeforeUnmount(resetTargetCheck);
-
-function chooseTarget(event) {
-  if (event.target.value) {
-    setRealityTarget(form, event.target.value);
-    onChange("handshakeHost");
-    event.target.value = "";
-  }
-}
-
-async function checkTarget() {
-  resetTargetCheck();
-  const controller = new AbortController();
-  targetCheck = controller;
-  checkingTarget.value = true;
-  try {
-    const elapsed = await verifyCurrentRealityTarget(controller.signal);
-    if (!controller.signal.aborted) targetResult.value = `证书有效 · TLS 1.3 · HTTP/2 · 建连 ${elapsed} ms`;
-  } catch (error) {
-    if (!controller.signal.aborted) targetResult.value = `检查失败：${error.message}`;
-  } finally {
-    if (!controller.signal.aborted) checkingTarget.value = false;
-  }
-}
+const { protocol, selectedProtocolId, form, validation, regenSecret } = useSingboxPanel();
 
 const fields = computed(() => getProtocolFields(selectedProtocolId.value));
 const extraFields = computed(() =>
@@ -62,6 +28,22 @@ const nextHopPreview = computed(() => {
     return { error: error instanceof Error ? error.message : String(error) };
   }
 });
+
+function fieldPlaceholder(field) {
+  if (protocol.value?.xhttpMode === "packet-up" && field.key === "transportHost") {
+    return "默认使用 SNI 域名";
+  }
+  if (selectedProtocolId.value === "vless-xhttp-reality" && field.key === "transportHost") {
+    return "可选，留空不限制 Host";
+  }
+  if (selectedProtocolId.value === "vless-xhttp-tls" && field.key === "certPath") {
+    return "/etc/ssl/fullchain.pem";
+  }
+  if (selectedProtocolId.value === "vless-xhttp-tls" && field.key === "keyPath") {
+    return "/etc/ssl/privkey.pem";
+  }
+  return field.placeholder;
+}
 
 function onChange(key, event) {
   if (key === "method") {
@@ -126,10 +108,12 @@ function fieldError(key) {
       </label>
     </div>
 
-    <div v-if="protocol?.tlsMode !== 'none'" class="panel-grid">
+    <RealityTargetField v-if="protocol?.tlsMode === 'reality'" />
+
+    <div v-else-if="protocol?.tlsMode !== 'none'" class="panel-grid">
       <label class="field">
         <span class="field-label">
-          {{ protocol?.tlsMode === 'reality' ? 'REALITY 握手目标 / SNI' : 'SNI / 域名' }}
+          SNI / 域名
           <span v-if="isRequired('handshakeHost')" class="required-star">*</span>
         </span>
         <input
@@ -137,7 +121,7 @@ function fieldError(key) {
           class="input"
           :class="{ 'has-error': fieldError('handshakeHost') }"
           type="text"
-          :placeholder="protocol?.tlsMode === 'cert' ? 'proxy.example.com' : '输入域名或从下方选择'"
+          placeholder="proxy.example.com"
           @input="onChange('handshakeHost')"
           @blur="onBlur('handshakeHost')"
         />
@@ -145,40 +129,6 @@ function fieldError(key) {
           {{ fieldError('handshakeHost') }}
         </div>
       </label>
-      <label v-if="protocol?.tlsMode === 'reality'" class="field">
-        <span class="field-label">
-          SNI 端口
-          <span v-if="isRequired('handshakePort')" class="required-star">*</span>
-        </span>
-        <input
-          v-model.number="form.handshakePort"
-          class="input"
-          :class="{ 'has-error': fieldError('handshakePort') }"
-          type="number"
-          min="1"
-          max="65535"
-          @input="onChange('handshakePort')"
-          @blur="onBlur('handshakePort')"
-        />
-        <div v-if="fieldError('handshakePort')" class="field-error">
-          {{ fieldError('handshakePort') }}
-        </div>
-      </label>
-    </div>
-
-    <div v-if="protocol?.tlsMode === 'reality'" class="field">
-      <div class="panel-grid">
-        <select class="select" aria-label="按地区选择 REALITY 候选域名" @change="chooseTarget">
-          <option value="">按机房地区选择候选域名</option>
-          <optgroup v-for="[region, domains] in REALITY_DOMAIN_GROUPS" :key="region" :label="region">
-            <option v-for="domain in domains" :key="domain" :value="domain">{{ domain }}</option>
-          </optgroup>
-        </select>
-        <button class="button" :disabled="checkingTarget || !selectedUuid || !form.handshakeHost" @click="checkTarget">
-          {{ checkingTarget ? '正在验证…' : '从当前节点验证域名' }}
-        </button>
-      </div>
-      <div v-if="targetResult" class="field-hint" role="status">{{ targetResult }}</div>
     </div>
 
     <div class="panel-grid">
@@ -195,7 +145,7 @@ function fieldError(key) {
           :type="field.type"
           :min="field.min"
           :max="field.max"
-          :placeholder="protocol?.xhttpMode === 'packet-up' && field.key === 'transportHost' ? '默认使用 SNI 域名' : field.placeholder"
+          :placeholder="fieldPlaceholder(field)"
           @input="onChange(field.key)"
           @blur="onBlur(field.key)"
         />

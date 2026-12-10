@@ -2416,3 +2416,338 @@ button:disabled {
     transition: none;
   }
 }
+
+/* ============================================================
+   REALITY target input, regional picker & TLS probe status
+   ============================================================ */
+
+.reality-target-block {
+  display: grid;
+  gap: 8px;
+}
+
+.reality-target-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.reality-host-field,
+.reality-port-field {
+  min-width: 0;
+}
+
+.reality-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reality-region-tag {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.reality-target-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.reality-target-actions .button.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.reality-field-errors {
+  display: grid;
+  gap: 4px;
+}
+
+.reality-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-soft);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.reality-status.is-ok {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.08);
+  color: #15803d;
+}
+
+[data-theme="dark"] .reality-status.is-ok {
+  color: #4ade80;
+}
+
+.reality-status.is-error {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.06);
+  color: var(--danger);
+}
+
+.reality-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.reality-status-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reality-status-node {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reality-picker {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+
+.reality-regions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reality-region-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.reality-region-pill:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.reality-region-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 500;
+}
+
+.reality-region-badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.4;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.reality-region-pill.is-active .reality-region-badge {
+  background: rgba(127, 127, 127, 0.25);
+  color: var(--bg);
+}
+
+.reality-picker-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.reality-picker-toolbar .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.reality-picker-buttons {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.reality-candidate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.reality-candidate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+}
+
+.reality-candidate:hover {
+  border-color: var(--line-strong);
+}
+
+.reality-candidate.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
+.reality-candidate-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.reality-candidate-domain {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reality-candidate-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reality-probe-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.reality-probe-badge.is-idle {
+  color: var(--muted);
+  background: var(--panel-soft);
+}
+
+.reality-probe-badge.is-probing {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.reality-probe-badge.is-ok {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.1);
+  color: #15803d;
+}
+
+[data-theme="dark"] .reality-probe-badge.is-ok {
+  color: #4ade80;
+}
+
+.reality-probe-badge.is-error {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.08);
+  color: var(--danger);
+}
+
+.reality-picker-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.reality-picker-note {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.reality-targets-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reality-cidr-btn {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.reality-cidr-btn:hover {
+  border-color: var(--line-strong);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 720px) {
+  .reality-target-row {
+    grid-template-columns: minmax(0, 1fr) 88px;
+  }
+
+  .reality-target-actions {
+    grid-column: 1 / -1;
+  }
+
+  .reality-target-actions .button {
+    flex: 1;
+  }
+
+  .reality-picker-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .reality-picker-buttons {
+    width: 100%;
+  }
+
+  .reality-picker-buttons .button {
+    flex: 1;
+  }
+
+  .reality-candidate-grid {
+    grid-template-columns: 1fr;
+  }
+}

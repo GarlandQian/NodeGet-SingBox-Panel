@@ -1,8 +1,10 @@
 <script setup>
 import { computed } from "vue";
+import { suggestScanCidrFromIp } from "@/lib/realityTools";
 import { useSingboxPanel } from "@/composables/useSingboxPanel";
 
 const {
+  currentNodeAddress,
   realityForm,
   realityRunning,
   realityError,
@@ -11,6 +13,20 @@ const {
   runRealityScanAction,
   applyRealityCandidate,
 } = useSingboxPanel();
+
+const nodeCidr = computed(() => suggestScanCidrFromIp(currentNodeAddress.value));
+
+function fillNodeCidr() {
+  if (!nodeCidr.value) return;
+  const lines = String(realityForm.targets || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.includes(nodeCidr.value)) {
+    lines.push(nodeCidr.value);
+    realityForm.targets = lines.join("\n");
+  }
+}
 
 const candidates = computed(() => realityResult.value?.candidates || []);
 
@@ -46,15 +62,26 @@ const canRun = computed(
     </div>
 
     <div class="reality-grid">
-      <label class="field reality-targets">
-        <span class="field-label">目标</span>
+      <div class="field reality-targets">
+        <div class="field-label reality-targets-head">
+          <label for="reality-targets-input">目标</label>
+          <button
+            v-if="nodeCidr"
+            type="button"
+            class="reality-cidr-btn"
+            @click="fillNodeCidr"
+          >
+            填入节点网段 ({{ nodeCidr }})
+          </button>
+        </div>
         <textarea
+          id="reality-targets-input"
           v-model="realityForm.targets"
           class="textarea"
           rows="6"
           placeholder="每行一个 IP / CIDR / 域名"
         />
-      </label>
+      </div>
 
       <div class="panel-grid compact-grid">
         <label class="field">

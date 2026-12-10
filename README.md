@@ -45,7 +45,7 @@ NodeGet Dashboard 扩展，用于在节点上安装和管理 sing-box 配置。
 - 在面板手动启动或重启 sing-box 前，用节点上的内核检查面板配置，校验成功后再操作服务。参考 [sing-box runbook](https://github.com/CatEacc/vps-singbox-runbook/blob/1ca154c98d1f9b93da4d7ae0604228cc441e8c08/singbox.sh#L1969)。
 - XHTTP 使用独立的 `nodeget-xray` 服务（systemd / OpenRC），不接管系统已有 Xray
 - VLESS Reality 密钥在添加配置时由面板本地生成
-- 新建 REALITY 入站时可按机房地区选握手域名，或手动输入。候选覆盖 9 个地区，另有通用候选。点击“从当前节点验证域名”，面板使用节点的 Python 3 或 curl 检查所填端口的证书、TLS 1.3 和 HTTP/2，显示从 DNS 解析到 TLS 握手完成的耗时。地区按站点归类，实际连接取决于节点的 DNS 和线路。候选来源见 [runbook 的分地区巡检表](https://github.com/CatEacc/vps-xray-runbook/blob/83ef184940a873d95d4f411ce59cc3d16952a9ec/SNI_STATUS.md)。
+- 新建 REALITY 入站时可手动输入域名、直接粘贴 URL 自动提取域名，或展开“候选 / 测速”面板按机房地区筛选并并发测速、一键推荐最快可用目标。面板根据节点名称预选地区，通过节点的 Python 3 或 curl 检查所填端口的证书、TLS 1.3 和 HTTP/2，按节点缓存各候选的连通状态与建连耗时。地区按站点归类，实际连接取决于节点的 DNS 和线路。候选来源见 [runbook 的分地区巡检表](https://github.com/CatEacc/vps-xray-runbook/blob/83ef184940a873d95d4f411ce59cc3d16952a9ec/SNI_STATUS.md)。
 - Reality 目标筛选会在节点 cache 目录下载 RealiTLScanner 和 RealityChecker
 - Reality 目标筛选只对用户输入的目标运行，不会自动生成扫描范围
 

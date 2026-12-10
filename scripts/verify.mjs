@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import net from "node:net";
 import { frameExecuteOutput } from "./execute-fixture.mjs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import {
@@ -14,8 +16,24 @@ import {
 import { migrateSingBoxConfigFor114 } from "../src/lib/configMigration.js";
 import { PROTOCOLS } from "../src/lib/protocols.js";
 import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
-import { checkRealityDomain, readNodeIpAddresses, runExecuteTask } from "../src/lib/nodeget.js";
-import { REALITY_DOMAIN_GROUPS, normalizeRealityDomain, realityCandidateDomain, setRealityTarget } from "../src/lib/realityTools.js";
+import {
+  checkRealityDomain,
+  checkRealityDomains,
+  readNodeIpAddresses,
+  runExecuteTask,
+} from "../src/lib/nodeget.js";
+import {
+  REALITY_DOMAIN_GROUPS,
+  findRealityDomainRegion,
+  formatRealityCheckStatus,
+  guessRealityRegion,
+  normalizeRealityDomain,
+  parseRealityCheckOutput,
+  parseRealityTargetInput,
+  realityCandidateDomain,
+  setRealityTarget,
+  suggestScanCidrFromIp,
+} from "../src/lib/realityTools.js";
 import { buildControlScript, buildUpgradeScript } from "../src/lib/scripts.js";
 import {
   buildShareUri,
@@ -88,18 +106,147 @@ for (const [, domains] of REALITY_DOMAIN_GROUPS) {
 }
 assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "www.example.test" }), "www.example.test");
 assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "192.0.2.1" }), "");
-const targetForm = { endpointHost: "192.0.2.9", handshakeHost: "old.example.test", transportHost: "old.example.test" };
-setRealityTarget(targetForm, "new.example.test", 8443);
-assert.deepEqual(targetForm, { endpointHost: "192.0.2.9", handshakeHost: "new.example.test", handshakePort: 8443, transportHost: "new.example.test" });
-targetForm.transportHost = "custom.example.test";
-setRealityTarget(targetForm, "other.example.test");
-assert.equal(targetForm.transportHost, "custom.example.test");
-const checkClient = mockTaskClient({ execute: "NGP_TLS_CHECK=2 0.017120" });
+
+assert.deepEqual(parseRealityTargetInput("https://www.hku.hk/index.html"), { host: "www.hku.hk", port: null });
+assert.deepEqual(parseRealityTargetInput("https://www.hku.hk:8443/path"), { host: "www.hku.hk", port: 8443 });
+assert.deepEqual(parseRealityTargetInput("WWW.HKU.HK:8443"), { host: "www.hku.hk", port: 8443 });
+assert.deepEqual(parseRealityTargetInput("www.hku.hk."), { host: "www.hku.hk", port: null });
+assert.equal(parseRealityTargetInput("192.0.2.1"), null);
+assert.equal(parseRealityTargetInput("www.hku.hk:99999"), null);
+assert.equal(parseRealityTargetInput(""), null);
+
+assert.equal(guessRealityRegion("HK-CN2-01"), "中国香港");
+assert.equal(guessRealityRegion("Tokyo-JP-1"), "日本");
+assert.equal(guessRealityRegion("新加坡狮城"), "新加坡");
+assert.equal(guessRealityRegion("de-fra-02"), "欧洲大陆");
+assert.equal(guessRealityRegion("uk-lon-1"), "英国");
+assert.equal(guessRealityRegion("us-lax-01"), "美国");
+assert.equal(guessRealityRegion("tw-tpe"), "中国台湾");
+assert.equal(guessRealityRegion("kr-icn"), "韩国");
+assert.equal(guessRealityRegion("ca-yvr"), "加拿大");
+assert.equal(guessRealityRegion("canary-01"), "");
+assert.equal(guessRealityRegion("russia-node"), "");
+
+assert.equal(findRealityDomainRegion("WWW.SONY.JP."), "日本");
+assert.equal(findRealityDomainRegion("unknown.example"), "");
+
+assert.equal(suggestScanCidrFromIp("198.51.100.8"), "198.51.100.0/24");
+assert.equal(suggestScanCidrFromIp("2001:db8::8"), "");
+assert.equal(suggestScanCidrFromIp("invalid"), "");
+
+const targetFormPlain = { endpointHost: "192.0.2.9", handshakeHost: "old.example.test", transportHost: "old.example.test" };
+setRealityTarget(targetFormPlain, "new.example.test", 8443, "vless-reality");
+assert.deepEqual(targetFormPlain, { endpointHost: "192.0.2.9", handshakeHost: "new.example.test", handshakePort: 8443, transportHost: "old.example.test" });
+
+const targetFormXhttp = { endpointHost: "192.0.2.9", handshakeHost: "", transportHost: "" };
+setRealityTarget(targetFormXhttp, "new.example.test", 443, "vless-xhttp-reality");
+assert.equal(targetFormXhttp.transportHost, "");
+targetFormXhttp.transportHost = "new.example.test";
+setRealityTarget(targetFormXhttp, "next.example.test", 443, "vless-xhttp-reality");
+assert.equal(targetFormXhttp.transportHost, "next.example.test");
+
+const targetFormH2 = { endpointHost: "192.0.2.9", handshakeHost: "", transportHost: "" };
+setRealityTarget(targetFormH2, "new.example.test", 8443, "vless-http2-reality");
+assert.deepEqual(targetFormH2, { endpointHost: "192.0.2.9", handshakeHost: "new.example.test", handshakePort: 8443, transportHost: "new.example.test" });
+targetFormH2.transportHost = "custom.example.test";
+setRealityTarget(targetFormH2, "other.example.test", 443, "vless-http2-reality");
+assert.equal(targetFormH2.transportHost, "custom.example.test");
+
+const parsedItems = parseRealityCheckOutput([
+  "NGP_TLS_ITEM=a.example|443|ok|h2|0.017120|",
+  "NGP_TLS_ITEM=b.example|443|no_h2|http/1.1|0.010000|",
+  "NGP_TLS_ITEM=c.example|443|timeout|none||timed out",
+].join("\n"));
+assert.deepEqual(parsedItems, [
+  { host: "a.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "" },
+  { host: "b.example", port: 443, status: "no_h2", ok: false, alpn: "http/1.1", elapsedMs: 10, detail: "" },
+  { host: "c.example", port: 443, status: "timeout", ok: false, alpn: "none", elapsedMs: null, detail: "timed out" },
+]);
+assert.equal(formatRealityCheckStatus(parsedItems[0]).tone, "ok");
+assert.equal(formatRealityCheckStatus(parsedItems[0]).short, "17 ms");
+assert.equal(formatRealityCheckStatus(parsedItems[1]).short, "无 h2");
+assert.equal(formatRealityCheckStatus(parsedItems[2]).short, "超时");
+
+const checkClient = mockTaskClient({ execute: "NGP_TLS_ITEM=test.example|8443|ok|h2|0.017120|" });
 const checkOptions = { pollIntervalMs: 0, timeoutMs: 100 };
-assert.equal(await checkRealityDomain(checkClient, "token", "uuid", "TEST.Example.", 8443, checkOptions), 17);
-assert.deepEqual(checkClient.calls[0].params.task_type.execute.args.slice(-3), ["reality-check", "test.example", "8443"]);
-await assert.rejects(checkRealityDomain(mockTaskClient({ execute: "NGP_TLS_CHECK=1.1 0.010000" }), "token", "uuid", "test.example", 443, checkOptions), /未协商到 h2/);
+assert.deepEqual(
+  await checkRealityDomain(checkClient, "token", "uuid", "TEST.Example.", 8443, checkOptions),
+  { host: "test.example", port: 8443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "" },
+);
+assert.deepEqual(checkClient.calls[0].params.task_type.execute.args.slice(-2), ["reality-check", "test.example:8443"]);
+
+const noH2Result = await checkRealityDomain(
+  mockTaskClient({ execute: "NGP_TLS_ITEM=test.example|443|no_h2|http/1.1|0.010000|" }),
+  "token",
+  "uuid",
+  "test.example",
+  443,
+  checkOptions,
+);
+assert.equal(noH2Result.status, "no_h2");
+assert.equal(noH2Result.ok, false);
+assert.equal(noH2Result.elapsedMs, 10);
+
+const batchCheckClient = mockTaskClient({
+  execute: [
+    "NGP_TLS_ITEM=a.example|443|ok|h2|0.025000|",
+    "NGP_TLS_ITEM=b.example|443|no_h2|http/1.1|0.012000|",
+    "NGP_TLS_ITEM=c.example|443|timeout|none||connect timeout",
+  ].join("\n"),
+});
+const batchCheckResults = await checkRealityDomains(
+  batchCheckClient,
+  "token",
+  "uuid",
+  [
+    { host: "A.Example.", port: 443 },
+    { host: "b.example", port: 443 },
+    { host: "a.example", port: 443 },
+    { host: "c.example", port: 443 },
+  ],
+  checkOptions,
+);
+assert.equal(batchCheckResults.length, 3);
+assert.deepEqual(
+  batchCheckClient.calls[0].params.task_type.execute.args.slice(-4),
+  ["reality-check", "a.example:443", "b.example:443", "c.example:443"],
+);
+assert.equal(batchCheckResults[0].ok, true);
+assert.equal(batchCheckResults[1].status, "no_h2");
+assert.equal(batchCheckResults[2].status, "timeout");
 await assert.rejects(checkRealityDomain(checkClient, "token", "uuid", "https://test.example/path", 443), /完整的目标域名/);
+await assert.rejects(checkRealityDomains(checkClient, "token", "uuid", [], checkOptions), /完整的目标域名/);
+await assert.rejects(
+  checkRealityDomains(
+    mockTaskClient({ execute: "NGP_TLS_ITEM=a.example|443|ok|h2|0.010000|" }),
+    "token",
+    "uuid",
+    [{ host: "a.example", port: 443 }, { host: "b.example", port: 443 }],
+    checkOptions,
+  ),
+  /完整的 TLS 检查结果/,
+);
+
+const realityCheckScriptBody = readFileSync(
+  new URL("../src/lib/scripts/reality_check.sh", import.meta.url),
+  "utf8",
+);
+const realityCheckSyntax = spawnSync("sh", ["-n"], { input: realityCheckScriptBody, encoding: "utf8" });
+assert.equal(realityCheckSyntax.status, 0, realityCheckSyntax.stderr);
+const missingTargetCheck = spawnSync("sh", ["-c", realityCheckScriptBody, "reality-check"], { encoding: "utf8" });
+assert.notEqual(missingTargetCheck.status, 0);
+assert.match(missingTargetCheck.stdout, /NGP_ERROR=missing_targets/);
+const closedServer = net.createServer();
+await new Promise((resolve) => closedServer.listen(0, "127.0.0.1", resolve));
+const closedPort = closedServer.address().port;
+await new Promise((resolve) => closedServer.close(resolve));
+const localProbe = spawnSync(
+  "sh",
+  ["-c", realityCheckScriptBody, "reality-check", `127.0.0.1:${closedPort}`],
+  { encoding: "utf8" },
+);
+assert.equal(localProbe.status, 0, localProbe.stderr);
+assert.match(localProbe.stdout, new RegExp(`^NGP_TLS_ITEM=127\\.0\\.0\\.1\\|${closedPort}\\|connect_failed\\|none\\|\\|`));
 
 const ipTaskClient = mockTaskClient({ ip: ["198.51.100.8", "2001:db8::8"] });
 const nodeAddresses = await readNodeIpAddresses(ipTaskClient, "token", "uuid", {

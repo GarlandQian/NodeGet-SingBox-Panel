@@ -1,5 +1,6 @@
 import { reactive } from "vue";
 import { FIELD_DEFS, getProtocol, getProtocolRequiredFields } from "@/lib/protocols";
+import { normalizeRealityDomain } from "@/lib/realityTools";
 
 const ERROR_REQUIRED = "必填";
 const ERROR_NUMBER = "需要数字";
@@ -20,6 +21,14 @@ function validateOne(key, value, protocol, required) {
   }
   if (key === "path" && value && !String(value).startsWith("/")) {
     return "需以 / 开头";
+  }
+  if (key === "handshakeHost" && value && String(value).trim()) {
+    if (protocol.tlsMode === "reality" && !normalizeRealityDomain(value)) {
+      return "请输入有效域名（如 www.example.com）";
+    }
+    if (protocol.tlsMode === "cert" && /[\s/:]/.test(String(value).trim())) {
+      return "请输入有效域名，不要包含协议或路径";
+    }
   }
   return "";
 }
