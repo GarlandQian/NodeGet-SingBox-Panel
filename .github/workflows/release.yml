@@ -34,10 +34,10 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Changes
 
-          - Choose a REALITY handshake domain from nine regional groups or enter a custom domain. Check its certificate, TLS 1.3, HTTP/2 and connection time from the selected node.
-          - Applying a REALITY candidate now preserves the VPS address in exported links.
-          - Add VLESS + XHTTP with certificate TLS and packet-up for CDN or HTTPS reverse proxy deployments. Export the new profile as a VLESS URI or Mihomo YAML.
-          - Check the panel-managed sing-box configuration before starting or restarting the service.
+          - Replace the reset-on-select REALITY dropdown with a compact target row featuring URL/port paste normalization, live domain validation, and an expandable regional picker with node-name region auto-suggestion.
+          - Upgrade node-side REALITY verification to support concurrent multi-target TLS 1.3 + HTTP/2 probes, per-node cached latency badges, one-click fastest target recommendation, and structured failure reasons.
+          - Prevent REALITY target selection from polluting unrelated `Host` fields, auto-return to the inbound tab after applying a scanned candidate, and add a quick current-node `/24` CIDR shortcut in the Reality scanner.
+          - Fix protocol switching form state leaks (restoring port and clearing mismatched TLS domains/paths) and include redacted `sing-box check` details on start/restart config rejection.
 
           ## Installation
 
