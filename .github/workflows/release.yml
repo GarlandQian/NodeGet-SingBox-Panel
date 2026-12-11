@@ -34,10 +34,9 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Changes
 
-          - Add per-inbound next-hop routing support for Xray (XHTTP) inbounds (supporting SOCKS5, HTTP(S), Shadowsocks, VLESS including XHTTP/REALITY, VMess AEAD, and Trojan; clearly rejecting unsupported Hysteria2/TUIC/AnyTLS outbounds).
-          - Add per-inbound optional abuse-guard rules (`abuseGuard`) for both sing-box and Xray to sniff traffic and block BitTorrent, TCP port 25, and private IPs without external rule-set or `geoip.dat` dependencies.
-          - Add TCP KeepAlive (`tcpKeepAliveIdle: 120`, `tcpKeepAliveInterval: 20`) on Xray XHTTP inbounds and `trustedXForwardedFor` (`CF-Connecting-IP`, `X-Forwarded-For`) on XHTTP-TLS inbounds.
-          - Enable TCP+UDP by default on Shadowsocks inbounds (removing hardcoded `network: "tcp"` and forced `multiplex`), add `masquerade` and BBR-by-default (`ignore_client_bandwidth: true` when bandwidth limits are unset) on Hysteria2, and set `server_name` + `alpn: ["http/1.1"]` on WS/HTTPUpgrade TLS inbounds.
+          - Fix false `xray_service_not_owned` (`nodeget-xray 服务已被其他程序占用`) errors on subsequent XHTTP deployments/edits caused by `set -o pipefail` + `grep -q` `SIGPIPE`, and eliminate similar `head -n 1` / `grep -qi` `SIGPIPE` hazards across `_xray.sh`, `read_state.sh`, and `upgrade.sh`.
+          - Automatically re-read node state before deleting an inbound or removing panel config when `stateReady` is false, avoid clearing `stateReady` on local validation errors, and auto-resync node state after failed remote operations so actions do not stay deadlocked.
+          - Add `set -o pipefail` multi-write `systemctl cat` and OpenRC re-deploy regression tests in `scripts/verify-xhttp.mjs`.
 
           ## Installation
 
