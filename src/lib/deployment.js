@@ -1,5 +1,5 @@
 import { getEntryEngine } from "./protocols";
-import { buildSingBoxConfig, buildSingBoxInbound } from "./inbound";
+import { buildManagedSingBoxAbuseRules, buildSingBoxConfig, buildSingBoxInbound } from "./inbound";
 import { buildManagedNextHops } from "./nextHop";
 import { buildXrayConfig } from "./xray";
 import { makeMeta } from "./state";
@@ -17,6 +17,7 @@ export function buildEngineDeployment(engine, nextInbounds, state) {
     };
   }
   const { outbounds, routeRules } = buildManagedNextHops(entries);
+  const abuseRules = buildManagedSingBoxAbuseRules(entries);
   return {
     engine, meta, nextInbounds,
     config: buildSingBoxConfig({
@@ -25,6 +26,7 @@ export function buildEngineDeployment(engine, nextInbounds, state) {
       baseConfig: state.config,
       managedOutbounds: outbounds,
       managedRouteRules: routeRules,
+      managedAbuseRules: abuseRules,
     }),
   };
 }

@@ -478,10 +478,6 @@ function selectProtocol(id) {
   const prevProtocol = getProtocol(previous);
   const nextProtocol = getProtocol(id);
   selectedProtocolId.value = id;
-  if (getProtocolEngine(id) === "xray") {
-    form.nextHopEnabled = false;
-    form.nextHopUri = "";
-  }
   validation.reset();
   if (!isEditing.value && previous !== id) {
     if (id === XHTTP_TLS_PROTOCOL) {

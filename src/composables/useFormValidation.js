@@ -1,4 +1,5 @@
 import { reactive } from "vue";
+import { validateMasqueradeUrl } from "@/lib/inbound";
 import { FIELD_DEFS, getProtocol, getProtocolRequiredFields } from "@/lib/protocols";
 import { normalizeRealityDomain } from "@/lib/realityTools";
 
@@ -30,6 +31,9 @@ function validateOne(key, value, protocol, required) {
       return "请输入有效域名，不要包含协议或路径";
     }
   }
+  if (key === "masquerade" && value && String(value).trim()) {
+    return validateMasqueradeUrl(value);
+  }
   return "";
 }
 
@@ -53,11 +57,13 @@ export function useFormValidation() {
     const protocol = getProtocol(protocolId);
     if (!protocol) return false;
     const required = requiredKeysFor(protocolId);
+    const keys = [...new Set([...(protocol.fields || []), ...required])];
     let ok = true;
-    for (const key of required) {
+    for (const key of keys) {
       const message = validateOne(key, form[key], protocol, required);
       if (message) {
         errors[key] = message;
+        touched.add(key);
         ok = false;
       } else {
         delete errors[key];

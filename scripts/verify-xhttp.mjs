@@ -9,10 +9,25 @@ import { getEntryEngine } from "../src/lib/protocols.js";
 import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
 import { buildShareUri } from "../src/lib/singbox.js";
 import { buildClashYamlExport, buildSingboxOutboundsExport } from "../src/lib/exporters.js";
-import { buildXrayConfig, buildXrayInbound, XHTTP_PROTOCOL, XHTTP_TLS_PROTOCOL, validateXhttpShareUri } from "../src/lib/xray.js";
+import {
+  buildXrayConfig,
+  buildXrayInbound,
+  XHTTP_PROTOCOL,
+  XHTTP_TLS_PROTOCOL,
+  XRAY_BLOCK_TAG,
+  XRAY_DIRECT_TAG,
+  XRAY_PRIVATE_CIDRS,
+  validateXhttpShareUri,
+} from "../src/lib/xray.js";
 import { buildXrayDeployScript, buildXrayControlScript, buildReadStateScript, buildUninstallScript } from "../src/lib/scripts.js";
 import { makeMeta, parseReadStateOutput, parseXrayOutput, parseConfirmedXrayOutput, redactStateOutput } from "../src/lib/state.js";
-import { parseNextHopUri } from "../src/lib/nextHop.js";
+import {
+  describeNextHopUri,
+  isManagedNextHopTag,
+  makeManagedNextHopTag,
+  parseNextHopUri,
+  parseXrayNextHopUri,
+} from "../src/lib/nextHop.js";
 import { buildEngineDeployment, assertPortAvailable } from "../src/lib/deployment.js";
 import { readNodeState, deployXrayState } from "../src/lib/nodeget.js";
 import { mockExecuteClient } from "./execute-fixture.mjs";
@@ -33,8 +48,22 @@ assert.equal(inbound.port, 23456);
 assert.equal(inbound.settings.clients[0].flow, undefined);
 assert.equal(inbound.settings.decryption, "none");
 assert.deepEqual(inbound.streamSettings.xhttpSettings, { path: form.path, mode: "stream-one", host: form.transportHost });
+assert.deepEqual(inbound.streamSettings.sockopt, { tcpKeepAliveIdle: 120, tcpKeepAliveInterval: 20 });
+assert.equal(inbound.sniffing, undefined);
 assert.equal(inbound.streamSettings.realitySettings.target, "nodeget.example.test:443");
-assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, nextHopEnabled: true }), /不支持下一跳/);
+assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, nextHopEnabled: true }), /请填写下一跳节点 URI/);
+for (const unsupported of [
+  "hy2://secret@192.0.2.1:443",
+  "hysteria2://secret@192.0.2.1:443",
+  "tuic://8099ce00-9d8f-4c7b-bf21-4f7c050082a3:secret@192.0.2.1:443",
+  "anytls://secret@192.0.2.1:443",
+]) {
+  assert.throws(
+    () => buildXrayInbound(XHTTP_PROTOCOL, { ...form, nextHopEnabled: true, nextHopUri: unsupported }),
+    /暂不支持/,
+  );
+  assert.throws(() => describeNextHopUri(unsupported, "xray"), /暂不支持/);
+}
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, shortId: "123" }), /Short ID/);
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, privateKey: "invalid" }), /私钥/);
 assert.throws(() => buildXrayInbound(XHTTP_PROTOCOL, { ...form, endpointPort: 23.5 }), /整数/);
@@ -79,6 +108,11 @@ const certStream = certConfig.inbounds[1].streamSettings;
 assert.equal(certStream.security, "tls");
 assert.equal(certStream.realitySettings, undefined);
 assert.equal(certStream.xhttpSettings.mode, "packet-up");
+assert.deepEqual(certStream.sockopt, {
+  tcpKeepAliveIdle: 120,
+  tcpKeepAliveInterval: 20,
+  trustedXForwardedFor: ["CF-Connecting-IP", "X-Forwarded-For"],
+});
 assert.deepEqual(certStream.tlsSettings.certificates, [{ certificateFile: certForm.certPath, keyFile: certForm.keyPath }]);
 assert.deepEqual(buildXrayConfig([entry], certConfig, [entry, certEntry]).inbounds, [inbound]);
 assert.throws(() => buildXrayInbound(XHTTP_TLS_PROTOCOL, { ...certForm, keyPath: "key.pem" }), /绝对路径/);
@@ -118,6 +152,147 @@ const edited = buildXrayConfig([{ ...entry, tag: editedTag, form: { ...form, end
 assert.equal(edited.inbounds.length, 2);
 assert.equal(edited.inbounds[1].port, 23457);
 assert.equal(edited.routing.rules[0].inboundTag[0], editedTag);
+
+const xraySocks = parseXrayNextHopUri("socks5://proxy-user:p%40ss@[2001:db8::20]:1081");
+assert.equal(xraySocks.protocol, "socks");
+assert.deepEqual(xraySocks.settings, { address: "2001:db8::20", port: 1081, user: "proxy-user", pass: "p@ss" });
+assert.equal(xraySocks.streamSettings.sockopt.domainStrategy, "UseIPv4v6");
+assert.deepEqual(describeNextHopUri("socks5://proxy-user:p%40ss@[2001:db8::20]:1081", "xray"), {
+  type: "socks", label: "SOCKS5", endpoint: "[2001:db8::20]:1081",
+});
+
+const xrayHttp = parseXrayNextHopUri("http://u:p%40ss@proxy.example:3128");
+assert.equal(xrayHttp.protocol, "http");
+assert.equal(xrayHttp.streamSettings.security, undefined);
+const xrayHttps = parseXrayNextHopUri("https://proxy.example");
+assert.equal(xrayHttps.settings.port, 443);
+assert.equal(xrayHttps.streamSettings.security, "tls");
+assert.equal(xrayHttps.streamSettings.tlsSettings.serverName, "proxy.example");
+
+const ss2022Pass = "MDEy+MzQvNTY/Nzg@OWFiY2RlZg==";
+const ss2022UserInfo = Buffer.from(`2022-blake3-aes-256-gcm:${ss2022Pass}`).toString("base64url");
+const xraySs = parseXrayNextHopUri(`ss://${ss2022UserInfo}@203.0.113.20:30001`);
+assert.equal(xraySs.protocol, "shadowsocks");
+assert.equal(xraySs.settings.method, "2022-blake3-aes-256-gcm");
+assert.equal(xraySs.settings.password, ss2022Pass);
+const xraySsLegacy = parseXrayNextHopUri(
+  `ss://${Buffer.from("aes-128-gcm:legacy@203.0.113.20:8388").toString("base64")}`,
+);
+assert.equal(xraySsLegacy.settings.method, "aes-128-gcm");
+
+const xrayRealityNextHop = parseXrayNextHopUri(uri);
+assert.equal(xrayRealityNextHop.protocol, "vless");
+assert.equal(xrayRealityNextHop.streamSettings.network, "xhttp");
+assert.equal(xrayRealityNextHop.streamSettings.security, "reality");
+assert.equal(xrayRealityNextHop.streamSettings.realitySettings.password, form.publicKey);
+assert.equal(xrayRealityNextHop.streamSettings.realitySettings.fingerprint, "chrome");
+assert.deepEqual(xrayRealityNextHop.streamSettings.xhttpSettings.extra, { xmux: xhttpExtra.xmux });
+assert.deepEqual(describeNextHopUri(uri, "xray"), {
+  type: "vless", label: "VLESS (XHTTP)", endpoint: "[2001:db8::8]:23456",
+});
+
+const xrayCertNextHop = parseXrayNextHopUri(certUri);
+assert.equal(xrayCertNextHop.streamSettings.network, "xhttp");
+assert.equal(xrayCertNextHop.streamSettings.security, "tls");
+assert.equal(xrayCertNextHop.streamSettings.xhttpSettings.mode, "packet-up");
+assert.equal(xrayCertNextHop.streamSettings.tlsSettings.serverName, certForm.handshakeHost);
+
+const visionPqvUri =
+  `vless://${form.uuid}@203.0.113.30:443?type=tcp&encryption=none&security=reality` +
+  `&pbk=${form.publicKey}&sni=addons.mozilla.org&sid=${form.shortId}&flow=xtls-rprx-vision&pqv=verify123`;
+const xrayVisionNextHop = parseXrayNextHopUri(visionPqvUri);
+assert.equal(xrayVisionNextHop.streamSettings.network, "raw");
+assert.equal(xrayVisionNextHop.settings.flow, "xtls-rprx-vision");
+assert.equal(xrayVisionNextHop.streamSettings.realitySettings.fingerprint, "chrome");
+assert.equal(xrayVisionNextHop.streamSettings.realitySettings.mldsa65Verify, "verify123");
+
+assert.equal(
+  parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=ws&security=tls&sni=ws.example&host=cdn.example&path=%2Fws`).streamSettings.wsSettings.host,
+  "cdn.example",
+);
+assert.equal(
+  parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=grpc&security=tls&sni=grpc.example&serviceName=svc`).streamSettings.grpcSettings.serviceName,
+  "svc",
+);
+assert.equal(
+  parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=httpupgrade&security=tls&sni=hu.example&path=%2Fhu`).streamSettings.httpupgradeSettings.path,
+  "/hu",
+);
+
+const validVmessUri = "vmess://" + Buffer.from(JSON.stringify({
+  v: "2", add: "203.0.113.40", port: "443", id: form.uuid, aid: 0, net: "ws", host: "vm.example", path: "/vm", tls: "tls", sni: "vm.example",
+})).toString("base64");
+const xrayVmess = parseXrayNextHopUri(validVmessUri);
+assert.equal(xrayVmess.protocol, "vmess");
+assert.equal(xrayVmess.streamSettings.network, "ws");
+assert.equal(xrayVmess.streamSettings.security, "tls");
+
+const legacyAidVmessUri = "vmess://" + Buffer.from(JSON.stringify({
+  v: "2", add: "203.0.113.40", port: "443", id: form.uuid, aid: 16, net: "tcp",
+})).toString("base64");
+assert.throws(() => parseXrayNextHopUri(legacyAidVmessUri), /Alter ID 需为 0/);
+const quicVmessUri = "vmess://" + Buffer.from(JSON.stringify({
+  v: "2", add: "203.0.113.40", port: "443", id: form.uuid, aid: 0, net: "quic",
+})).toString("base64");
+assert.throws(() => parseXrayNextHopUri(quicVmessUri), /暂不支持 QUIC/);
+
+const xrayTrojan = parseXrayNextHopUri("trojan://pass%40word@203.0.113.41:443?type=grpc&serviceName=tj&sni=tj.example");
+assert.equal(xrayTrojan.protocol, "trojan");
+assert.equal(xrayTrojan.settings.password, "pass@word");
+assert.equal(xrayTrojan.streamSettings.grpcSettings.serviceName, "tj");
+
+assert.throws(() => parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=http&security=tls`), /暂不支持 HTTP\/2/);
+assert.throws(() => parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=xhttp&flow=xtls-rprx-vision&security=none`), /不支持 flow/);
+assert.throws(() => parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=xhttp&extra=not-json`), /JSON 对象/);
+assert.throws(() => parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=xhttp&extra=%5B%5D`), /JSON 对象/);
+assert.throws(() => parseXrayNextHopUri(`vless://${form.uuid}@203.0.113.31:443?type=tcp&security=reality&pbk=${form.publicKey}&sid=123`), /Short ID/);
+
+const guardedEntry = {
+  ...entry,
+  form: { ...form, abuseGuard: true },
+};
+const nextHopXhttpEntry = {
+  id: "xhttp-next-hop",
+  protocolId: XHTTP_TLS_PROTOCOL,
+  tag: `nodeget-${XHTTP_TLS_PROTOCOL}-2053`,
+  form: { ...certForm, nextHopEnabled: true, nextHopUri: uri, abuseGuard: false },
+};
+const combinedXray = buildXrayConfig([guardedEntry, nextHopXhttpEntry], existing, [entry]);
+assert.deepEqual(combinedXray.inbounds[1].sniffing, {
+  enabled: true, destOverride: ["http", "tls", "quic", "fakedns"], routeOnly: true,
+});
+assert.equal(combinedXray.inbounds[2].sniffing, undefined);
+const nextHopTag = makeManagedNextHopTag(nextHopXhttpEntry.tag);
+assert.ok(isManagedNextHopTag(nextHopTag));
+assert.deepEqual(
+  combinedXray.outbounds.map((item) => item.tag),
+  ["foreign-out", XRAY_DIRECT_TAG, nextHopTag, XRAY_BLOCK_TAG],
+);
+assert.equal(combinedXray.routing.rules.length, 6);
+assert.deepEqual(combinedXray.routing.rules.slice(0, 3), [
+  { type: "field", inboundTag: [guardedEntry.tag], protocol: ["bittorrent"], outboundTag: XRAY_BLOCK_TAG },
+  { type: "field", inboundTag: [guardedEntry.tag], port: "25", outboundTag: XRAY_BLOCK_TAG },
+  { type: "field", inboundTag: [guardedEntry.tag], ip: [...XRAY_PRIVATE_CIDRS], outboundTag: XRAY_BLOCK_TAG },
+]);
+assert.equal(combinedXray.routing.rules[2].ip.some((item) => item.startsWith("geoip:")), false);
+assert.deepEqual(combinedXray.routing.rules[3], {
+  type: "field", inboundTag: [nextHopXhttpEntry.tag], outboundTag: nextHopTag,
+});
+assert.deepEqual(combinedXray.routing.rules[4], {
+  type: "field", inboundTag: [guardedEntry.tag], outboundTag: XRAY_DIRECT_TAG,
+});
+assert.equal(combinedXray.routing.rules[5].outboundTag, "foreign-out");
+
+const cleanedXray = buildXrayConfig(
+  [{ ...entry, form: { ...form, nextHopEnabled: false, abuseGuard: false } }],
+  combinedXray,
+  [guardedEntry, nextHopXhttpEntry],
+);
+assert.deepEqual(cleanedXray.outbounds.map((item) => item.tag), ["foreign-out", XRAY_DIRECT_TAG]);
+assert.deepEqual(cleanedXray.routing.rules, [
+  { type: "field", inboundTag: [entry.tag], outboundTag: XRAY_DIRECT_TAG },
+  { type: "field", domain: ["full:example.com"], outboundTag: "foreign-out" },
+]);
 
 const stateOutput = [
   "NGP_XRAY_VERSION=26.10.21", "NGP_XRAY_SERVICE_ACTIVE=active", "NGP_XRAY_SERVICE_ENABLED=enabled",

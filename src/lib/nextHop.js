@@ -12,6 +12,13 @@ const TYPE_LABELS = {
   vmess: "VMess",
 };
 
+const XRAY_UNSUPPORTED_LABELS = {
+  anytls: "AnyTLS",
+  hy2: "Hysteria2",
+  hysteria2: "Hysteria2",
+  tuic: "TUIC",
+};
+
 function compactObject(object) {
   return Object.fromEntries(
     Object.entries(object).filter(([, value]) => value !== undefined && value !== ""),
@@ -247,7 +254,7 @@ function parseTrojan(rawUri, tag) {
   };
 }
 
-function vmessTransport(payload) {
+function vmessTransportParams(payload) {
   const params = new URLSearchParams();
   params.set("type", payload.net || "tcp");
   if (payload.host) params.set("host", payload.host);
@@ -257,10 +264,14 @@ function vmessTransport(payload) {
     params.set("path", payload.path);
   }
   if (payload.type) params.set("headerType", payload.type);
-  return buildTransport(params, { allowQuic: true });
+  return params;
 }
 
-function parseVmess(rawUri, tag) {
+function vmessTransport(payload) {
+  return buildTransport(vmessTransportParams(payload), { allowQuic: true });
+}
+
+function decodeVmessPayload(rawUri) {
   const encoded = rawUri.slice(rawUri.indexOf("://") + 3).split("#", 1)[0];
   let payload;
   try {
@@ -276,7 +287,6 @@ function parseVmess(rawUri, tag) {
   if (!server) throw new Error("VMess URI 缺少服务器地址");
   const uuid = String(payload.id || "").trim();
   if (!uuid) throw new Error("VMess URI 缺少 UUID");
-  const transport = vmessTransport(payload);
   const tlsMode = String(payload.tls || "").toLowerCase();
   if (tlsMode && tlsMode !== "tls" && tlsMode !== "none") {
     throw new Error(`暂不支持 VMess TLS 类型：${tlsMode}`);
@@ -285,11 +295,24 @@ function parseVmess(rawUri, tag) {
   if (!Number.isInteger(alterId) || alterId < 0 || alterId > 65535) {
     throw new Error("VMess URI 的 Alter ID 无效");
   }
+  return {
+    payload,
+    server,
+    server_port: parsePort(payload.port, "VMess URI"),
+    uuid,
+    alterId,
+    tlsMode,
+  };
+}
+
+function parseVmess(rawUri, tag) {
+  const { payload, server, server_port, uuid, alterId, tlsMode } = decodeVmessPayload(rawUri);
+  const transport = vmessTransport(payload);
   const outbound = {
     type: "vmess",
     tag,
     server,
-    server_port: parsePort(payload.port, "VMess URI"),
+    server_port,
     uuid,
     alter_id: alterId,
     security: payload.scy || "auto",
@@ -314,7 +337,7 @@ function splitCredentials(value, label) {
   return [value.slice(0, separator), value.slice(separator + 1)];
 }
 
-function parseShadowsocks(rawUri, tag) {
+function parseShadowsocksParts(rawUri) {
   const withoutScheme = rawUri.slice(rawUri.indexOf("://") + 3);
   const withoutFragment = withoutScheme.split("#", 1)[0];
   const [authority, query = ""] = withoutFragment.split("?", 2);
@@ -346,38 +369,61 @@ function parseShadowsocks(rawUri, tag) {
   if (!password) throw new Error("Shadowsocks URI 缺少密码");
   const serverUrl = parseUrl(`ss://unused@${serverAuthority}`, "Shadowsocks URI");
   return {
-    type: "shadowsocks",
-    tag,
     ...parseServer(serverUrl, "Shadowsocks URI"),
     method,
     password,
   };
 }
 
-function parseSocks(rawUri, tag) {
+function parseShadowsocks(rawUri, tag) {
+  return {
+    type: "shadowsocks",
+    tag,
+    ...parseShadowsocksParts(rawUri),
+  };
+}
+
+function parseSocksParts(rawUri) {
   const url = parseUrl(rawUri.replace(/^socks:\/\//i, "socks5://"), "SOCKS5 URI");
   assertKnownParams(url.searchParams, new Set());
+  return {
+    ...parseServer(url, "SOCKS5 URI"),
+    username: url.username ? decodeComponent(url.username, "SOCKS5 用户名") : undefined,
+    password: url.password ? decodeComponent(url.password, "SOCKS5 密码") : undefined,
+  };
+}
+
+function parseSocks(rawUri, tag) {
   return compactObject({
     type: "socks",
     tag,
-    ...parseServer(url, "SOCKS5 URI"),
     version: "5",
-    username: url.username ? decodeComponent(url.username, "SOCKS5 用户名") : undefined,
-    password: url.password ? decodeComponent(url.password, "SOCKS5 密码") : undefined,
+    ...parseSocksParts(rawUri),
   });
 }
 
-function parseHttp(rawUri, tag) {
+function parseHttpParts(rawUri) {
   const url = parseUrl(rawUri, "HTTP 代理 URI");
   assertKnownParams(url.searchParams, new Set());
   const secure = url.protocol.toLowerCase() === "https:";
-  return compactObject({
-    type: "http",
-    tag,
+  return {
     ...parseServer(url, "HTTP 代理 URI", secure ? 443 : 80),
     username: url.username ? decodeComponent(url.username, "HTTP 代理用户名") : undefined,
     password: url.password ? decodeComponent(url.password, "HTTP 代理密码") : undefined,
-    tls: secure ? { enabled: true, server_name: normalizeHostname(url.hostname) } : undefined,
+    secure,
+  };
+}
+
+function parseHttp(rawUri, tag) {
+  const { server, server_port, username, password, secure } = parseHttpParts(rawUri);
+  return compactObject({
+    type: "http",
+    tag,
+    server,
+    server_port,
+    username,
+    password,
+    tls: secure ? { enabled: true, server_name: server } : undefined,
   });
 }
 
@@ -492,9 +538,283 @@ function parseAnyTls(rawUri, tag) {
   };
 }
 
-function normalizedScheme(rawUri) {
-  const match = String(rawUri || "").trim().match(/^([a-z][a-z0-9+.-]*):\/\//i);
-  return match ? match[1].toLowerCase() : "";
+const XRAY_VLESS_PARAMS = new Set([
+  "allowInsecure", "allow_insecure", "alpn", "encryption", "extra", "flow", "fp",
+  "headerType", "host", "insecure", "mode", "packetEncoding", "path", "pbk",
+  "peer", "pqv", "publicKey", "security", "serviceName", "service_name", "sid",
+  "shortId", "sni", "spx", "support-x25519mlkem768", "type",
+]);
+
+function xrayStreamSockopt() {
+  return { domainStrategy: "UseIPv4v6" };
+}
+
+function buildXrayTlsSettings(params, fallbackServer) {
+  const alpn = splitList(params.get("alpn"));
+  const fingerprint = params.get("fp");
+  const insecure = booleanParam(params, "allowInsecure", "allow_insecure", "insecure");
+  return compactObject({
+    serverName: firstParam(params, "sni", "peer") || fallbackServer,
+    allowInsecure: insecure ? true : undefined,
+    alpn: alpn.length ? alpn : undefined,
+    fingerprint: fingerprint && fingerprint !== "none" ? fingerprint : undefined,
+  });
+}
+
+function buildXrayTransport(params, { allowXhttp = false } = {}) {
+  const rawType = String(params.get("type") || "tcp").toLowerCase();
+  if (rawType === "tcp" || rawType === "raw") {
+    const headerType = params.get("headerType");
+    if (headerType && headerType !== "none") {
+      throw new Error(`暂不支持 TCP headerType=${headerType}`);
+    }
+    return { network: "raw", transportBlock: {} };
+  }
+  if (rawType === "xhttp" || rawType === "splithttp") {
+    if (!allowXhttp) throw new Error(`暂不支持传输类型：${rawType}`);
+    const xhttpSettings = compactObject({
+      path: params.get("path") || "/",
+      host: params.get("host") || undefined,
+      mode: params.get("mode") || undefined,
+    });
+    const rawExtra = params.get("extra");
+    if (rawExtra != null && rawExtra !== "") {
+      let parsedExtra;
+      try {
+        parsedExtra = JSON.parse(rawExtra);
+      } catch {
+        throw new Error("XHTTP URI 的 extra 参数不是有效的 JSON 对象");
+      }
+      if (!parsedExtra || typeof parsedExtra !== "object" || Array.isArray(parsedExtra)) {
+        throw new Error("XHTTP URI 的 extra 参数不是有效的 JSON 对象");
+      }
+      xhttpSettings.extra = parsedExtra;
+    }
+    return { network: "xhttp", transportBlock: { xhttpSettings } };
+  }
+  if (rawType === "ws" || rawType === "websocket") {
+    return {
+      network: "ws",
+      transportBlock: {
+        wsSettings: compactObject({
+          path: params.get("path") || "/",
+          host: params.get("host") || undefined,
+        }),
+      },
+    };
+  }
+  if (rawType === "grpc") {
+    return {
+      network: "grpc",
+      transportBlock: {
+        grpcSettings: compactObject({
+          serviceName: firstParam(params, "serviceName", "service_name"),
+          authority: params.get("host") || undefined,
+        }),
+      },
+    };
+  }
+  if (rawType === "httpupgrade") {
+    return {
+      network: "httpupgrade",
+      transportBlock: {
+        httpupgradeSettings: compactObject({
+          path: params.get("path") || "/",
+          host: params.get("host") || undefined,
+        }),
+      },
+    };
+  }
+  if (rawType === "http" || rawType === "h2") {
+    throw new Error("Xray 下一跳暂不支持 HTTP/2 (h2) 传输，请改用 XHTTP / TCP / WS / gRPC / HTTPUpgrade");
+  }
+  if (rawType === "quic") {
+    throw new Error("Xray 下一跳暂不支持 QUIC 传输");
+  }
+  throw new Error(`暂不支持传输类型：${rawType}`);
+}
+
+function parseXraySocks(rawUri, tag) {
+  const { server, server_port, username, password } = parseSocksParts(rawUri);
+  return {
+    tag,
+    protocol: "socks",
+    settings: compactObject({
+      address: server,
+      port: server_port,
+      user: username,
+      pass: password,
+    }),
+    streamSettings: { sockopt: xrayStreamSockopt() },
+  };
+}
+
+function parseXrayHttp(rawUri, tag) {
+  const { server, server_port, username, password, secure } = parseHttpParts(rawUri);
+  return {
+    tag,
+    protocol: "http",
+    settings: compactObject({
+      address: server,
+      port: server_port,
+      user: username,
+      pass: password,
+    }),
+    streamSettings: {
+      ...(secure ? { security: "tls", tlsSettings: { serverName: server } } : {}),
+      sockopt: xrayStreamSockopt(),
+    },
+  };
+}
+
+function parseXrayShadowsocks(rawUri, tag) {
+  const { server, server_port, method, password } = parseShadowsocksParts(rawUri);
+  return {
+    tag,
+    protocol: "shadowsocks",
+    settings: {
+      address: server,
+      port: server_port,
+      method,
+      password,
+    },
+    streamSettings: { sockopt: xrayStreamSockopt() },
+  };
+}
+
+function parseXrayVless(rawUri, tag) {
+  const url = parseUrl(rawUri, "VLESS URI");
+  assertKnownParams(url.searchParams, XRAY_VLESS_PARAMS);
+  const uuid = decodeComponent(url.username, "VLESS UUID");
+  if (!uuid) throw new Error("VLESS URI 缺少 UUID");
+  const { server, server_port } = parseServer(url, "VLESS URI");
+  const encryption = url.searchParams.get("encryption") || "none";
+  const { network, transportBlock } = buildXrayTransport(url.searchParams, { allowXhttp: true });
+  const flow = url.searchParams.get("flow") || "";
+  if (network === "xhttp" && flow) {
+    throw new Error("VLESS XHTTP 下一跳不支持 flow 参数");
+  }
+  if (flow && flow !== "xtls-rprx-vision" && flow !== "xtls-rprx-vision-udp443") {
+    throw new Error(`暂不支持 VLESS flow=${flow}`);
+  }
+  const security = String(url.searchParams.get("security") || "none").toLowerCase();
+  if (!new Set(["none", "tls", "reality"]).has(security)) {
+    throw new Error(`暂不支持 VLESS security=${security}`);
+  }
+  let securityBlock = {};
+  if (security === "tls") {
+    securityBlock = { tlsSettings: buildXrayTlsSettings(url.searchParams, server) };
+  } else if (security === "reality") {
+    if (!["raw", "xhttp", "grpc"].includes(network)) {
+      throw new Error("REALITY 仅支持 TCP / XHTTP / gRPC 传输");
+    }
+    const publicKey = firstParam(url.searchParams, "pbk", "publicKey");
+    if (!publicKey) throw new Error("Reality URI 缺少公钥 pbk");
+    const shortId = firstParam(url.searchParams, "sid", "shortId");
+    if (shortId && !/^(?:[0-9a-f]{2}){1,8}$/i.test(shortId)) {
+      throw new Error("Reality URI 的 Short ID 必须为 2–16 位偶数长度十六进制");
+    }
+    const fp = url.searchParams.get("fp");
+    const pqv = url.searchParams.get("pqv");
+    const realitySettings = compactObject({
+      serverName: firstParam(url.searchParams, "sni", "peer") || server,
+      fingerprint: fp && fp !== "none" ? fp : "chrome",
+      password: publicKey,
+      spiderX: url.searchParams.get("spx") || "/",
+      mldsa65Verify: pqv || undefined,
+    });
+    realitySettings.shortId = shortId;
+    securityBlock = { realitySettings };
+  }
+  return {
+    tag,
+    protocol: "vless",
+    settings: compactObject({
+      address: server,
+      port: server_port,
+      id: uuid,
+      encryption,
+      flow: flow || undefined,
+    }),
+    streamSettings: {
+      network,
+      security,
+      ...securityBlock,
+      ...transportBlock,
+      sockopt: xrayStreamSockopt(),
+    },
+  };
+}
+
+function parseXrayTrojan(rawUri, tag) {
+  const url = parseUrl(rawUri, "Trojan URI");
+  assertKnownParams(url.searchParams, TROJAN_PARAMS);
+  const password = decodeComponent(url.username, "Trojan 密码");
+  if (!password) throw new Error("Trojan URI 缺少密码");
+  const security = String(url.searchParams.get("security") || "tls").toLowerCase();
+  if (security !== "tls") throw new Error(`暂不支持 Trojan security=${security}`);
+  const { server, server_port } = parseServer(url, "Trojan URI");
+  const { network, transportBlock } = buildXrayTransport(url.searchParams, { allowXhttp: false });
+  return {
+    tag,
+    protocol: "trojan",
+    settings: {
+      address: server,
+      port: server_port,
+      password,
+    },
+    streamSettings: {
+      network,
+      security: "tls",
+      tlsSettings: buildXrayTlsSettings(url.searchParams, server),
+      ...transportBlock,
+      sockopt: xrayStreamSockopt(),
+    },
+  };
+}
+
+function parseXrayVmess(rawUri, tag) {
+  const { payload, server, server_port, uuid, alterId, tlsMode } = decodeVmessPayload(rawUri);
+  if (alterId !== 0) {
+    throw new Error("Xray 下一跳仅支持 AEAD VMess（Alter ID 需为 0）");
+  }
+  const params = vmessTransportParams(payload);
+  const { network, transportBlock } = buildXrayTransport(params, { allowXhttp: false });
+  const alpn = Array.isArray(payload.alpn) ? payload.alpn : splitList(payload.alpn);
+  const tlsSettings = tlsMode === "tls"
+    ? compactObject({
+        serverName: payload.sni || payload.host || server,
+        allowInsecure: payload.allowInsecure === true || payload.allowInsecure === "1" ? true : undefined,
+        fingerprint: payload.fp && payload.fp !== "none" ? payload.fp : undefined,
+        alpn: alpn.length ? alpn : undefined,
+      })
+    : null;
+  return {
+    tag,
+    protocol: "vmess",
+    settings: {
+      address: server,
+      port: server_port,
+      id: uuid,
+      security: payload.scy || "auto",
+    },
+    streamSettings: {
+      network,
+      security: tlsMode === "tls" ? "tls" : "none",
+      ...(tlsSettings ? { tlsSettings } : {}),
+      ...transportBlock,
+      sockopt: xrayStreamSockopt(),
+    },
+  };
+}
+
+function prepareNextHopUri(rawUri) {
+  const uri = String(rawUri || "").trim();
+  if (!uri) throw new Error("请填写下一跳节点 URI");
+  const match = uri.match(/^([a-z][a-z0-9+.-]*):\/\//i);
+  const scheme = match ? match[1].toLowerCase() : "";
+  if (!scheme) throw new Error("下一跳节点需要完整 URI，例如 socks5://host:port");
+  return { uri, scheme };
 }
 
 export function makeManagedNextHopTag(inboundTag) {
@@ -510,10 +830,7 @@ export function isManagedNextHopTag(tag) {
 }
 
 export function parseNextHopUri(rawUri, tag = "nodeget-next-hop-preview") {
-  const uri = String(rawUri || "").trim();
-  if (!uri) throw new Error("请填写下一跳节点 URI");
-  const scheme = normalizedScheme(uri);
-  if (!scheme) throw new Error("下一跳节点需要完整 URI，例如 socks5://host:port");
+  const { uri, scheme } = prepareNextHopUri(rawUri);
   if (scheme === "socks" || scheme === "socks5" || scheme === "socks5h") {
     return parseSocks(uri.replace(/^socks5h:\/\//i, "socks5://"), tag);
   }
@@ -528,14 +845,52 @@ export function parseNextHopUri(rawUri, tag = "nodeget-next-hop-preview") {
   throw new Error(`暂不支持下一跳协议：${scheme}`);
 }
 
-function formatEndpoint(outbound) {
-  const host = String(outbound.server || "");
+export function parseXrayNextHopUri(rawUri, tag = "nodeget-next-hop-preview") {
+  const { uri, scheme } = prepareNextHopUri(rawUri);
+  if (scheme in XRAY_UNSUPPORTED_LABELS) {
+    throw new Error(
+      `Xray (XHTTP) 下一跳暂不支持 ${XRAY_UNSUPPORTED_LABELS[scheme]}，请改用 SOCKS5 / HTTP / Shadowsocks / VLESS / VMess / Trojan`,
+    );
+  }
+  if (scheme === "socks" || scheme === "socks5" || scheme === "socks5h") {
+    return parseXraySocks(uri.replace(/^socks5h:\/\//i, "socks5://"), tag);
+  }
+  if (scheme === "http" || scheme === "https") return parseXrayHttp(uri, tag);
+  if (scheme === "ss") return parseXrayShadowsocks(uri, tag);
+  if (scheme === "vless") return parseXrayVless(uri, tag);
+  if (scheme === "vmess") return parseXrayVmess(uri, tag);
+  if (scheme === "trojan") return parseXrayTrojan(uri, tag);
+  throw new Error(`暂不支持下一跳协议：${scheme}`);
+}
+
+function formatEndpointParts(hostValue, portValue) {
+  const host = String(hostValue || "");
   const formattedHost = host.includes(":") ? `[${host}]` : host;
-  const port = outbound.server_port || outbound.server_ports?.join(",");
+  const port = portValue;
   return port ? `${formattedHost}:${port}` : formattedHost;
 }
 
-export function describeNextHopUri(rawUri) {
+function formatEndpoint(outbound) {
+  return formatEndpointParts(
+    outbound.server,
+    outbound.server_port || outbound.server_ports?.join(","),
+  );
+}
+
+export function describeNextHopUri(rawUri, engine = "singbox") {
+  if (engine === "xray") {
+    const outbound = parseXrayNextHopUri(rawUri);
+    const type = outbound.protocol;
+    const label =
+      type === "vless" && outbound.streamSettings?.network === "xhttp"
+        ? "VLESS (XHTTP)"
+        : TYPE_LABELS[type] || type;
+    return {
+      type,
+      label,
+      endpoint: formatEndpointParts(outbound.settings?.address, outbound.settings?.port),
+    };
+  }
   const outbound = parseNextHopUri(rawUri);
   return {
     type: outbound.type,
@@ -544,25 +899,48 @@ export function describeNextHopUri(rawUri) {
   };
 }
 
-export function buildManagedNextHops(entries) {
+function collectManagedNextHops(entries, parseOutbound, buildRule) {
   const outbounds = [];
   const routeRules = [];
+  const routedInboundTags = new Set();
   for (const entry of entries || []) {
     if (entry?.form?.nextHopEnabled !== true) continue;
     const tag = makeManagedNextHopTag(entry.tag);
     let outbound;
     try {
-      outbound = parseNextHopUri(entry.form.nextHopUri, tag);
+      outbound = parseOutbound(entry.form.nextHopUri, tag);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`入站 ${entry.tag} 的下一跳节点：${message}`);
     }
     outbounds.push(outbound);
-    routeRules.push({
-      inbound: [entry.tag],
-      action: "route",
-      outbound: tag,
-    });
+    routeRules.push(buildRule(entry.tag, tag));
+    routedInboundTags.add(entry.tag);
   }
+  return { outbounds, routeRules, routedInboundTags };
+}
+
+export function buildManagedNextHops(entries) {
+  const { outbounds, routeRules } = collectManagedNextHops(
+    entries,
+    parseNextHopUri,
+    (inboundTag, outboundTag) => ({
+      inbound: [inboundTag],
+      action: "route",
+      outbound: outboundTag,
+    }),
+  );
   return { outbounds, routeRules };
+}
+
+export function buildManagedXrayNextHops(entries) {
+  return collectManagedNextHops(
+    entries,
+    parseXrayNextHopUri,
+    (inboundTag, outboundTag) => ({
+      type: "field",
+      inboundTag: [inboundTag],
+      outboundTag,
+    }),
+  );
 }

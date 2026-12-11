@@ -45,6 +45,7 @@ export function emptyInboundForm() {
     downMbps: 0,
     obfsType: "",
     obfsPassword: "",
+    masquerade: "",
     congestionControl: "cubic",
     username: "nodeget",
     label: "nodeget",
@@ -53,7 +54,22 @@ export function emptyInboundForm() {
     portJumpRange: "",
     nextHopEnabled: false,
     nextHopUri: "",
+    abuseGuard: false,
   };
+}
+
+export function validateMasqueradeUrl(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return "";
+  try {
+    const url = new URL(trimmed);
+    const isHttp = (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
+    const isFile = url.protocol === "file:" && !url.hostname && url.pathname.startsWith("/");
+    if (isHttp || isFile) return "";
+  } catch {
+    // Fall through to unified format error message.
+  }
+  return "伪装地址需为有效的 http://、https:// 或 file:/// URL";
 }
 
 function trim(value) {
@@ -141,11 +157,17 @@ function buildTls(protocol, form) {
       },
     };
   }
-  return {
+  const alpn =
+    protocol.transport === "ws" || protocol.transport === "httpupgrade"
+      ? ["http/1.1"]
+      : undefined;
+  return withDefined({
     enabled: true,
+    server_name: trim(form.handshakeHost),
+    ...(alpn ? { alpn } : {}),
     certificate_path: trim(form.certPath),
     key_path: trim(form.keyPath),
-  };
+  });
 }
 
 function buildTransport(protocol, form) {
@@ -245,10 +267,8 @@ export function buildSingBoxInbound(protocolId, form) {
   if (protocol.family === "shadowsocks") {
     return {
       ...base,
-      network: "tcp",
       method: form.method,
       password: trim(form.password),
-      multiplex: { enabled: true },
     };
   }
 
@@ -277,8 +297,17 @@ export function buildSingBoxInbound(protocolId, form) {
     const downMbps = numberOrNull(form.downMbps);
     if (upMbps && upMbps > 0) inbound.up_mbps = upMbps;
     if (downMbps && downMbps > 0) inbound.down_mbps = downMbps;
+    if (!inbound.up_mbps && !inbound.down_mbps) {
+      inbound.ignore_client_bandwidth = true;
+    }
     if (form.obfsType && form.obfsPassword) {
       inbound.obfs = { type: form.obfsType, password: trim(form.obfsPassword) };
+    }
+    const masquerade = trim(form.masquerade);
+    if (masquerade) {
+      const masqueradeError = validateMasqueradeUrl(masquerade);
+      if (masqueradeError) throw new Error(`Hysteria2 ${masqueradeError}`);
+      inbound.masquerade = masquerade;
     }
     return inbound;
   }
@@ -304,12 +333,54 @@ export function buildSingBoxInbound(protocolId, form) {
   throw new Error(`不支持的协议：${protocol.id}`);
 }
 
+export function buildManagedSingBoxAbuseRules(entries) {
+  const guardTags = (entries || [])
+    .filter((entry) => entry?.form?.abuseGuard === true && entry?.tag)
+    .map((entry) => entry.tag);
+  if (!guardTags.length) return [];
+  return [
+    { inbound: guardTags, action: "sniff" },
+    { inbound: guardTags, protocol: ["bittorrent"], action: "reject" },
+    { inbound: guardTags, port: [25], action: "reject" },
+    { inbound: guardTags, ip_is_private: true, action: "reject" },
+  ];
+}
+
+export function isManagedSingBoxAbuseRule(rule) {
+  if (!rule || typeof rule !== "object" || Array.isArray(rule)) return false;
+  if (
+    !Array.isArray(rule.inbound) ||
+    !rule.inbound.length ||
+    !rule.inbound.every((tag) => isNodegetTag(tag))
+  ) {
+    return false;
+  }
+  const keys = Object.keys(rule).sort();
+  if (keys.length === 2 && keys[0] === "action" && keys[1] === "inbound") {
+    return rule.action === "sniff";
+  }
+  if (keys.length !== 3 || keys[0] !== "action" || keys[1] !== "inbound" || rule.action !== "reject") {
+    return false;
+  }
+  if (keys[2] === "protocol") {
+    return Array.isArray(rule.protocol) && rule.protocol.length === 1 && rule.protocol[0] === "bittorrent";
+  }
+  if (keys[2] === "port") {
+    return Array.isArray(rule.port) && rule.port.length === 1 && rule.port[0] === 25;
+  }
+  if (keys[2] === "ip_is_private") {
+    return rule.ip_is_private === true;
+  }
+  return false;
+}
+
 export function buildSingBoxConfig({
   inbounds,
   foreignInbounds = [],
   baseConfig = null,
   managedOutbounds = [],
   managedRouteRules = [],
+  managedAbuseRules = [],
 }) {
   const hasBaseConfig =
     baseConfig && typeof baseConfig === "object" && !Array.isArray(baseConfig);
@@ -344,12 +415,15 @@ export function buildSingBoxConfig({
   const dns = mergeManagedDns(base.dns, needsManagedDns);
 
   const foreignRouteRules = (Array.isArray(baseRoute.rules) ? baseRoute.rules : []).filter(
-    (rule) => !isManagedNextHopTag(rule?.outbound),
+    (rule) => !isManagedNextHopTag(rule?.outbound) && !isManagedSingBoxAbuseRule(rule),
   );
   const route = {
     ...baseRoute,
-    ...(managedRouteRules.length || foreignRouteRules.length || Array.isArray(baseRoute.rules)
-      ? { rules: [...managedRouteRules, ...foreignRouteRules] }
+    ...(managedAbuseRules.length ||
+    managedRouteRules.length ||
+    foreignRouteRules.length ||
+    Array.isArray(baseRoute.rules)
+      ? { rules: [...managedAbuseRules, ...managedRouteRules, ...foreignRouteRules] }
       : {}),
     ...((needsDirectFallback && !baseRoute.final) || staleManagedFinal
       ? { final: "direct" }

@@ -1,5 +1,6 @@
 import { getEntryEngine, getProtocol } from "./protocols";
 import { makeInboundTag } from "./inbound";
+import { buildManagedXrayNextHops, isManagedNextHopTag, parseXrayNextHopUri } from "./nextHop";
 import { formatHostPort } from "./singbox";
 import { XHTTP_XMUX } from "./xhttp";
 
@@ -7,6 +8,19 @@ export const XRAY_RELEASE = "v26.10.21";
 export const MIHOMO_BASELINE = "v1.19.33";
 export const XHTTP_PROTOCOL = "vless-xhttp-reality";
 export const XHTTP_TLS_PROTOCOL = "vless-xhttp-tls";
+export const XRAY_DIRECT_TAG = "nodeget-xray-direct";
+export const XRAY_BLOCK_TAG = "nodeget-xray-block";
+export const XRAY_PRIVATE_CIDRS = Object.freeze([
+  "10.0.0.0/8",
+  "100.64.0.0/10",
+  "127.0.0.0/8",
+  "169.254.0.0/16",
+  "172.16.0.0/12",
+  "192.168.0.0/16",
+  "::1/128",
+  "fc00::/7",
+  "fe80::/10",
+]);
 
 function validateXhttpConnection(form) {
   const port = Number(form.endpointPort);
@@ -28,7 +42,9 @@ function validateShortId(shortId) {
 
 export function validateXhttpForm(form, protocolId = XHTTP_PROTOCOL) {
   validateXhttpConnection(form);
-  if (form.nextHopEnabled) throw new Error("首版 XHTTP 仅支持本机直出，不支持下一跳节点");
+  if (form.nextHopEnabled === true) {
+    parseXrayNextHopUri(form.nextHopUri);
+  }
   if (protocolId === XHTTP_TLS_PROTOCOL) {
     if (![form.certPath, form.keyPath].every((path) => path?.trim().startsWith("/"))) {
       throw new Error("XHTTP TLS 证书和私钥需使用节点上的绝对路径");
@@ -85,14 +101,58 @@ export function buildXrayInbound(protocolId, form) {
         mode: getProtocol(protocolId).xhttpMode,
         ...(form.transportHost?.trim() ? { host: form.transportHost.trim() } : {}),
       },
+      sockopt: {
+        tcpKeepAliveIdle: 120,
+        tcpKeepAliveInterval: 20,
+        ...(protocolId === XHTTP_TLS_PROTOCOL
+          ? { trustedXForwardedFor: ["CF-Connecting-IP", "X-Forwarded-For"] }
+          : {}),
+      },
     },
+    ...(form.abuseGuard === true
+      ? {
+          sniffing: {
+            enabled: true,
+            destOverride: ["http", "tls", "quic", "fakedns"],
+            routeOnly: true,
+          },
+        }
+      : {}),
   };
 }
 
 export function buildXrayConfig(entries, base = null, previousEntries = []) {
   const previousTags = new Set(previousEntries.map((entry) => entry.tag));
-  const tags = entries.map((entry) => entry.tag);
-  const directTag = "nodeget-xray-direct";
+  const {
+    outbounds: nextHopOutbounds,
+    routeRules: nextHopRules,
+    routedInboundTags,
+  } = buildManagedXrayNextHops(entries);
+  const directTags = entries
+    .map((entry) => entry.tag)
+    .filter((tag) => !routedInboundTags.has(tag));
+  const guardTags = entries
+    .filter((entry) => entry?.form?.abuseGuard === true)
+    .map((entry) => entry.tag);
+  const managedBlockRules = guardTags.length
+    ? [
+        { type: "field", inboundTag: guardTags, protocol: ["bittorrent"], outboundTag: XRAY_BLOCK_TAG },
+        { type: "field", inboundTag: guardTags, port: "25", outboundTag: XRAY_BLOCK_TAG },
+        { type: "field", inboundTag: guardTags, ip: [...XRAY_PRIVATE_CIDRS], outboundTag: XRAY_BLOCK_TAG },
+      ]
+    : [];
+  const foreignOutbounds = (base?.outbounds || []).filter(
+    (entry) =>
+      entry?.tag !== XRAY_DIRECT_TAG &&
+      entry?.tag !== XRAY_BLOCK_TAG &&
+      !isManagedNextHopTag(entry?.tag),
+  );
+  const foreignRules = (base?.routing?.rules || []).filter(
+    (rule) =>
+      rule?.outboundTag !== XRAY_DIRECT_TAG &&
+      rule?.outboundTag !== XRAY_BLOCK_TAG &&
+      !isManagedNextHopTag(rule?.outboundTag),
+  );
   return {
     log: { loglevel: "warning" },
     dns: { servers: ["localhost"], queryStrategy: "UseIP" },
@@ -104,14 +164,18 @@ export function buildXrayConfig(entries, base = null, previousEntries = []) {
       return inbound;
     })],
     outbounds: [
-      ...(base?.outbounds || []).filter((entry) => entry.tag !== directTag),
-      { tag: directTag, protocol: "freedom", settings: {}, streamSettings: { sockopt: { domainStrategy: "UseIPv4v6" } } },
+      ...foreignOutbounds,
+      { tag: XRAY_DIRECT_TAG, protocol: "freedom", settings: {}, streamSettings: { sockopt: { domainStrategy: "UseIPv4v6" } } },
+      ...nextHopOutbounds,
+      ...(guardTags.length ? [{ tag: XRAY_BLOCK_TAG, protocol: "blackhole", settings: {} }] : []),
     ],
     routing: {
       ...(base?.routing || {}),
       rules: [
-        ...(tags.length ? [{ type: "field", inboundTag: tags, outboundTag: directTag }] : []),
-        ...(base?.routing?.rules || []).filter((rule) => rule.outboundTag !== directTag),
+        ...managedBlockRules,
+        ...nextHopRules,
+        ...(directTags.length ? [{ type: "field", inboundTag: directTags, outboundTag: XRAY_DIRECT_TAG }] : []),
+        ...foreignRules,
       ],
     },
   };

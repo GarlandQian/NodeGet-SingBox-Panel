@@ -23,7 +23,7 @@ const nextHopPreview = computed(() => {
     return { error: "请填写下一跳节点 URI" };
   }
   try {
-    return describeNextHopUri(form.nextHopUri);
+    return describeNextHopUri(form.nextHopUri, protocol.value?.engine || "singbox");
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -168,10 +168,10 @@ function fieldError(key) {
     </div>
 
     <div v-if="protocol?.engine === 'xray'" class="field-hint">
-      <template v-if="protocol.tlsMode === 'cert'">XHTTP 使用证书 TLS 和 packet-up。经 CDN 连接时，地址填 CDN 入口，SNI 填自己的代理域名，证书和私钥填节点上的文件路径。Host 留空时使用 SNI。</template>
-      <template v-else>XHTTP 使用 REALITY 和 stream-one 直连节点。</template>
+      <template v-if="protocol.tlsMode === 'cert'">XHTTP 使用证书 TLS 和 packet-up（已默认启用 KeepAlive 与 XFF 透传）。经 CDN 连接时，地址填 CDN 入口，SNI 填自己的代理域名，证书和私钥填节点上的文件路径。Host 留空时使用 SNI。</template>
+      <template v-else>XHTTP 使用 REALITY 和 stream-one（已默认启用 KeepAlive）。支持本机直出或通过下一跳节点出站。</template>
     </div>
-    <section v-else class="next-hop-section">
+    <section class="next-hop-section">
       <label class="next-hop-toggle">
         <input v-model="form.nextHopEnabled" type="checkbox" />
         <span class="next-hop-switch" aria-hidden="true" />
@@ -199,7 +199,22 @@ function fieldError(key) {
           <span>{{ nextHopPreview.label }}</span>
           <span class="next-hop-preview-endpoint">{{ nextHopPreview.endpoint }}</span>
         </div>
+        <div v-if="protocol?.engine === 'xray'" class="field-hint">
+          Xray (XHTTP) 下一跳支持 SOCKS5 / HTTP(S) / Shadowsocks / VLESS（含 XHTTP、REALITY）/ VMess / Trojan，不支持 Hysteria2 / TUIC / AnyTLS。
+        </div>
       </label>
+    </section>
+
+    <section class="next-hop-section">
+      <label class="next-hop-toggle">
+        <input v-model="form.abuseGuard" type="checkbox" />
+        <span class="next-hop-switch" aria-hidden="true" />
+        <span class="next-hop-toggle-label">防滥用基础规则</span>
+        <span class="next-hop-mode">{{ form.abuseGuard ? "已开启" : "关闭" }}</span>
+      </label>
+      <div v-if="form.abuseGuard" class="field-hint">
+        仅对该入站生效：开启流量嗅探并拦截 BitTorrent、TCP 25 端口（SMTP）及私网 IP，不拦截国内流量，无外部规则库依赖。
+      </div>
     </section>
 
     <slot name="actions" />

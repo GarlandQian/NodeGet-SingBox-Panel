@@ -102,6 +102,9 @@ function buildVlessUri(protocol, form, label) {
   } else if (protocol.tlsMode === "cert") {
     params.set("security", "tls");
     params.set("sni", shareHost(form));
+    if (protocol.transport === "ws" || protocol.transport === "httpupgrade") {
+      params.set("alpn", "http/1.1");
+    }
   }
   params.set("type", protocol.transport === "tcp" ? "tcp" : protocol.transport);
   if (protocol.transport === "tcp") params.set("headerType", "none");
@@ -139,6 +142,9 @@ function buildTrojanUri(protocol, form, label) {
   if (protocol.tlsMode === "cert") {
     params.set("security", "tls");
     params.set("sni", shareHost(form));
+    if (protocol.transport === "ws" || protocol.transport === "httpupgrade") {
+      params.set("alpn", "http/1.1");
+    }
   }
   params.set("type", protocol.transport === "tcp" ? "tcp" : protocol.transport);
   if (protocol.transport === "tcp") params.set("headerType", "none");
@@ -253,8 +259,15 @@ export function buildConnectionDetails(protocolId, form) {
   if (protocol.family === "hysteria2") {
     if (cleaned.upMbps) details.push(["Up Mbps", String(cleaned.upMbps)]);
     if (cleaned.downMbps) details.push(["Down Mbps", String(cleaned.downMbps)]);
+    if (!(Number(cleaned.upMbps) > 0) && !(Number(cleaned.downMbps) > 0)) {
+      details.push(["拥塞控制", "BBR（忽略客户端带宽）"]);
+    }
     if (cleaned.obfsType) details.push(["Obfs", cleaned.obfsType]);
+    if (cleaned.masquerade) details.push(["伪装站点", cleaned.masquerade]);
     if (cleaned.portJumpRange) details.push(["端口跳跃", cleaned.portJumpRange]);
+  }
+  if (cleaned.abuseGuard === true) {
+    details.push(["防滥用规则", "已开启（拦截 BT / TCP 25 / 私网 IP）"]);
   }
   return details;
 }

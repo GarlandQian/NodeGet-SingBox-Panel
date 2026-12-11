@@ -1129,7 +1129,8 @@ button:disabled {
   flex: 1;
 }
 
-.inbound-chip-next-hop {
+.inbound-chip-next-hop,
+.inbound-chip-guard {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 1px solid var(--line-strong);

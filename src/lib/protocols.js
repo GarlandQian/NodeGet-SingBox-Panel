@@ -98,12 +98,14 @@ export const FIELD_DEFS = {
     label: "上行 Mbps",
     type: "number",
     min: 0,
+    placeholder: "留空或 0 使用 BBR",
   },
   downMbps: {
     key: "downMbps",
     label: "下行 Mbps",
     type: "number",
     min: 0,
+    placeholder: "留空或 0 使用 BBR",
   },
   obfsType: {
     key: "obfsType",
@@ -118,6 +120,12 @@ export const FIELD_DEFS = {
     key: "obfsPassword",
     label: "Obfs 密码",
     type: "text",
+  },
+  masquerade: {
+    key: "masquerade",
+    label: "伪装站点 (Masquerade)",
+    type: "text",
+    placeholder: "https://example.com/ 或 file:///var/www（留空返回 404）",
   },
   portJumpRange: {
     key: "portJumpRange",
@@ -637,6 +645,7 @@ export const PROTOCOLS = [
       "downMbps",
       "obfsType",
       "obfsPassword",
+      "masquerade",
       "portJumpRange",
     ],
     requiredFields: [

@@ -6,10 +6,14 @@ import { compileScript, compileTemplate, parse } from "vue/compiler-sfc";
 import { frameExecuteOutput } from "./execute-fixture.mjs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import {
+  buildManagedSingBoxAbuseRules,
   buildSingBoxConfig,
   buildSingBoxInbound,
   emptyInboundForm,
+  isManagedSingBoxAbuseRule,
+  validateMasqueradeUrl,
 } from "../src/lib/inbound.js";
+import { buildEngineDeployment } from "../src/lib/deployment.js";
 import {
   buildClashYamlExport,
   buildSingboxOutboundsExport,
@@ -924,7 +928,106 @@ assert.equal(shadowsocksPasswordBytes("2022-blake3-aes-128-gcm"), 16);
 assert.equal(shadowsocksPasswordBytes("2022-blake3-aes-256-gcm"), 32);
 assert.equal(shadowsocksPasswordBytes("2022-blake3-chacha20-poly1305"), 32);
 
+const vlessWsTlsInbound = buildSingBoxInbound("vless-ws-tls", makeForm(PROTOCOLS.find((item) => item.id === "vless-ws-tls")));
+assert.deepEqual(vlessWsTlsInbound.tls.alpn, ["http/1.1"]);
+assert.equal(vlessWsTlsInbound.tls.server_name, "www.example.com");
+const vlessWsTlsUri = new URL(buildShareUri("vless-ws-tls", makeForm(PROTOCOLS.find((item) => item.id === "vless-ws-tls"))));
+assert.equal(vlessWsTlsUri.searchParams.get("alpn"), "http/1.1");
+
+const trojanWsTlsUrl = new URL(buildShareUri(trojanProtocol.id, makeForm(trojanProtocol)));
+assert.equal(trojanWsTlsUrl.searchParams.get("alpn"), "http/1.1");
+const trojanWsTlsInbound = buildSingBoxInbound(trojanProtocol.id, makeForm(trojanProtocol));
+assert.deepEqual(trojanWsTlsInbound.tls.alpn, ["http/1.1"]);
+
+const vlessHttpUpgradeInbound = buildSingBoxInbound("vless-httpupgrade-tls", makeForm(PROTOCOLS.find((item) => item.id === "vless-httpupgrade-tls")));
+assert.deepEqual(vlessHttpUpgradeInbound.tls.alpn, ["http/1.1"]);
+const vmessWsTlsInbound = buildSingBoxInbound("vmess-ws-tls", makeForm(PROTOCOLS.find((item) => item.id === "vmess-ws-tls")));
+assert.deepEqual(vmessWsTlsInbound.tls.alpn, ["http/1.1"]);
+
+for (const nonHttp11Id of ["vless-h2-tls", "vless-grpc-tls", "trojan-tls", "tuic", "anytls", "hysteria2"]) {
+  const nonHttp11Inbound = buildSingBoxInbound(nonHttp11Id, makeForm(PROTOCOLS.find((item) => item.id === nonHttp11Id)));
+  assert.equal("alpn" in nonHttp11Inbound.tls, false, `unexpected tls.alpn for ${nonHttp11Id}`);
+  assert.equal(nonHttp11Inbound.tls.server_name, "www.example.com");
+}
+
+const ssInbound = buildSingBoxInbound("shadowsocks", makeForm(shadowsocks2022Protocol));
+assert.equal("network" in ssInbound, false);
+assert.equal("multiplex" in ssInbound, false);
+
 const hysteriaProtocol = PROTOCOLS.find((item) => item.id === "hysteria2");
+const hy2DefaultInbound = buildSingBoxInbound(hysteriaProtocol.id, makeForm(hysteriaProtocol));
+assert.equal(hy2DefaultInbound.ignore_client_bandwidth, true);
+assert.equal("up_mbps" in hy2DefaultInbound, false);
+assert.equal("down_mbps" in hy2DefaultInbound, false);
+assert.equal("masquerade" in hy2DefaultInbound, false);
+
+const hy2BrutalInbound = buildSingBoxInbound(hysteriaProtocol.id, {
+  ...makeForm(hysteriaProtocol),
+  upMbps: 200,
+  downMbps: 0,
+  masquerade: "https://example.com/",
+});
+assert.equal("ignore_client_bandwidth" in hy2BrutalInbound, false);
+assert.equal(hy2BrutalInbound.up_mbps, 200);
+assert.equal(hy2BrutalInbound.masquerade, "https://example.com/");
+assert.equal(
+  buildSingBoxInbound(hysteriaProtocol.id, { ...makeForm(hysteriaProtocol), masquerade: "file:///var/www" }).masquerade,
+  "file:///var/www",
+);
+assert.equal(validateMasqueradeUrl("https://example.com/"), "");
+assert.equal(validateMasqueradeUrl("file:///var/www"), "");
+assert.notEqual(validateMasqueradeUrl("ftp://bad.example"), "");
+assert.throws(
+  () => buildSingBoxInbound(hysteriaProtocol.id, { ...makeForm(hysteriaProtocol), masquerade: "ftp://bad.example" }),
+  /伪装地址/,
+);
+assert.throws(
+  () => buildSingBoxInbound(hysteriaProtocol.id, { ...makeForm(hysteriaProtocol), masquerade: "file://relative/path" }),
+  /伪装地址/,
+);
+
+const guardedSingboxEntry = {
+  ...nextHopEntry,
+  form: { ...nextHopEntry.form, abuseGuard: true },
+};
+const foreignRuleMatchingNodeget = { inbound: [nextHopEntry.tag], domain_suffix: [".blocked.test"], action: "reject" };
+const foreignRuleDifferentAction = { inbound: [nextHopEntry.tag], port: [25], action: "route", outbound: "blocked" };
+assert.equal(isManagedSingBoxAbuseRule(foreignRuleMatchingNodeget), false);
+assert.equal(isManagedSingBoxAbuseRule(foreignRuleDifferentAction), false);
+assert.deepEqual(buildManagedSingBoxAbuseRules([nextHopEntry]), []);
+
+const guardedSingboxDeployment = buildEngineDeployment("singbox", [guardedSingboxEntry], {
+  foreignInbounds: [],
+  config: {
+    inbounds: [],
+    outbounds: [{ type: "direct", tag: "direct" }, { type: "block", tag: "blocked" }],
+    route: { final: "direct", rules: [foreignRuleMatchingNodeget, foreignRuleDifferentAction] },
+  },
+});
+assert.equal("rule_set" in guardedSingboxDeployment.config.route, false);
+assert.deepEqual(guardedSingboxDeployment.config.route.rules.slice(0, 4), [
+  { inbound: [guardedSingboxEntry.tag], action: "sniff" },
+  { inbound: [guardedSingboxEntry.tag], protocol: ["bittorrent"], action: "reject" },
+  { inbound: [guardedSingboxEntry.tag], port: [25], action: "reject" },
+  { inbound: [guardedSingboxEntry.tag], ip_is_private: true, action: "reject" },
+]);
+assert.equal(guardedSingboxDeployment.config.route.rules[4].inbound[0], guardedSingboxEntry.tag);
+assert.equal(guardedSingboxDeployment.config.route.rules[4].action, "route");
+assert.deepEqual(guardedSingboxDeployment.config.route.rules.slice(5), [
+  foreignRuleMatchingNodeget,
+  foreignRuleDifferentAction,
+]);
+
+const unguardedSingboxDeployment = buildEngineDeployment(
+  "singbox",
+  [{ ...guardedSingboxEntry, form: { ...guardedSingboxEntry.form, abuseGuard: false, nextHopEnabled: false } }],
+  { config: guardedSingboxDeployment.config, foreignInbounds: [] },
+);
+assert.deepEqual(unguardedSingboxDeployment.config.route.rules, [
+  foreignRuleMatchingNodeget,
+  foreignRuleDifferentAction,
+]);
+
 const hysteriaEntry = {
   id: "hysteria2",
   tag: "nodeget-hysteria2",
