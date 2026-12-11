@@ -34,8 +34,9 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Changes
 
-          - Fix missing `isRequired` binding in `RealityTargetField` that broke rendering of the new REALITY target picker in v0.4.23.
-          - Add a Vue SFC template compilation check in `scripts/verify.mjs` to catch unresolved `_ctx.*` template bindings during tests.
+          - Update the built-in REALITY target pool to 35 direct-origin sites with descriptions, and support syncing the daily PASS list from upstream `SNI_STATUS.md` (browser fetch with node fallback and 12h local cache).
+          - Detect HTTP redirects (`301`/`302`/`307`/`308`) and public CDN headers (`CF`/`Akamai`/`Fastly`/`CloudFront`) during REALITY target verification, and raise the batch check limit to 45 targets.
+          - Fix `RealiTLScanner` download 404 (curl exit code 22) by using the updated `RealiTLScanner-linux-amd64` / `RealiTLScanner-linux-arm64` release assets (with legacy fallback), plus cross-distro `timeout` and `base64` compatibility.
 
           ## Installation
 
