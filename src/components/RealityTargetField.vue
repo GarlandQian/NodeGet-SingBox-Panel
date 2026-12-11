@@ -239,6 +239,10 @@ function onPortChange() {
   validation.validateField(form, selectedProtocolId.value, "handshakePort");
 }
 
+function isRequired(key) {
+  return validation.isRequired(selectedProtocolId.value, key);
+}
+
 function hostError() {
   return validation.fieldError("handshakeHost");
 }

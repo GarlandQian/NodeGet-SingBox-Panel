@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import net from "node:net";
+import { compileScript, compileTemplate, parse } from "vue/compiler-sfc";
 import { frameExecuteOutput } from "./execute-fixture.mjs";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import {
@@ -831,6 +832,40 @@ const hysteriaOutbound = JSON.parse(
 ).outbounds[0];
 assert.deepEqual(hysteriaOutbound.server_ports, ["30000:30100"]);
 assert.equal("server_port" in hysteriaOutbound, false);
+
+const vueFiles = [
+  new URL("../src/App.vue", import.meta.url),
+  ...readdirSync(new URL("../src/components", import.meta.url))
+    .filter((name) => name.endsWith(".vue"))
+    .sort()
+    .map((name) => new URL(`../src/components/${name}`, import.meta.url)),
+];
+for (const fileUrl of vueFiles) {
+  const filename = fileUrl.pathname;
+  const source = readFileSync(fileUrl, "utf8");
+  const { descriptor, errors } = parse(source, { filename });
+  assert.deepEqual(errors, [], `Vue SFC parse errors in ${filename}`);
+  const bindings =
+    descriptor.script || descriptor.scriptSetup
+      ? compileScript(descriptor, { id: filename }).bindings
+      : {};
+  if (!descriptor.template) continue;
+  const compiled = compileTemplate({
+    source: descriptor.template.content,
+    filename,
+    id: filename,
+    compilerOptions: { bindingMetadata: bindings },
+  });
+  assert.deepEqual(compiled.errors, [], `Vue template compile errors in ${filename}`);
+  const unresolved = [
+    ...new Set(
+      [...compiled.code.matchAll(/_ctx\.([A-Za-z0-9_$]+)/g)]
+        .map((match) => match[1])
+        .filter((name) => !name.startsWith("$")),
+    ),
+  ];
+  assert.deepEqual(unresolved, [], `Unresolved template bindings in ${filename}`);
+}
 
 await import("./verify-execution.mjs");
 await import("./verify-xhttp.mjs");
