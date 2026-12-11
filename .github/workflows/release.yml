@@ -34,9 +34,10 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Changes
 
-          - Update the built-in REALITY target pool to 35 direct-origin sites with descriptions, and support syncing the daily PASS list from upstream `SNI_STATUS.md` (browser fetch with node fallback and 12h local cache).
-          - Detect HTTP redirects (`301`/`302`/`307`/`308`) and public CDN headers (`CF`/`Akamai`/`Fastly`/`CloudFront`) during REALITY target verification, and raise the batch check limit to 45 targets.
-          - Fix `RealiTLScanner` download 404 (curl exit code 22) by using the updated `RealiTLScanner-linux-amd64` / `RealiTLScanner-linux-arm64` release assets (with legacy fallback), plus cross-distro `timeout` and `base64` compatibility.
+          - Add per-inbound next-hop routing support for Xray (XHTTP) inbounds (supporting SOCKS5, HTTP(S), Shadowsocks, VLESS including XHTTP/REALITY, VMess AEAD, and Trojan; clearly rejecting unsupported Hysteria2/TUIC/AnyTLS outbounds).
+          - Add per-inbound optional abuse-guard rules (`abuseGuard`) for both sing-box and Xray to sniff traffic and block BitTorrent, TCP port 25, and private IPs without external rule-set or `geoip.dat` dependencies.
+          - Add TCP KeepAlive (`tcpKeepAliveIdle: 120`, `tcpKeepAliveInterval: 20`) on Xray XHTTP inbounds and `trustedXForwardedFor` (`CF-Connecting-IP`, `X-Forwarded-For`) on XHTTP-TLS inbounds.
+          - Enable TCP+UDP by default on Shadowsocks inbounds (removing hardcoded `network: "tcp"` and forced `multiplex`), add `masquerade` and BBR-by-default (`ignore_client_bandwidth: true` when bandwidth limits are unset) on Hysteria2, and set `server_name` + `alpn: ["http/1.1"]` on WS/HTTPUpgrade TLS inbounds.
 
           ## Installation
 
