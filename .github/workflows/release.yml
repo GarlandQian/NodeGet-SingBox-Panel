@@ -34,10 +34,8 @@ jobs:
           cat > release-notes.md <<'NOTES'
           ## Changes
 
-          - Replace the reset-on-select REALITY dropdown with a compact target row featuring URL/port paste normalization, live domain validation, and an expandable regional picker with node-name region auto-suggestion.
-          - Upgrade node-side REALITY verification to support concurrent multi-target TLS 1.3 + HTTP/2 probes, per-node cached latency badges, one-click fastest target recommendation, and structured failure reasons.
-          - Prevent REALITY target selection from polluting unrelated `Host` fields, auto-return to the inbound tab after applying a scanned candidate, and add a quick current-node `/24` CIDR shortcut in the Reality scanner.
-          - Fix protocol switching form state leaks (restoring port and clearing mismatched TLS domains/paths) and include redacted `sing-box check` details on start/restart config rejection.
+          - Fix missing `isRequired` binding in `RealityTargetField` that broke rendering of the new REALITY target picker in v0.4.23.
+          - Add a Vue SFC template compilation check in `scripts/verify.mjs` to catch unresolved `_ctx.*` template bindings during tests.
 
           ## Installation
 
