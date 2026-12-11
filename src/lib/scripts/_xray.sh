@@ -20,7 +20,7 @@ ngp_xray_hash() {
 
 ngp_xray_version() {
   if ngp_root test -x "$XRAY_BIN"; then
-    ngp_root "$XRAY_BIN" version | head -n 1 | awk '{print $2}'
+    ngp_root "$XRAY_BIN" version | awk 'NR == 1 { v = $2 } END { print v }'
   else
     echo missing
   fi
@@ -90,7 +90,7 @@ ngp_xray_download() {
   [ "$(sha256sum "$xray_work/xray.zip" | awk '{print $1}')" = "${xray_digest#sha256:}" ] || ngp_error xray_release_checksum_mismatch
   unzip -p "$xray_work/xray.zip" xray > "$xray_work/xray" || ngp_error xray_release_extract_failed
   chmod 0700 "$xray_work/xray"
-  [ "$("$xray_work/xray" version | head -n 1 | awk '{print $2}')" = "${NGP_XRAY_RELEASE#v}" ] || ngp_error xray_release_version_mismatch
+  [ "$("$xray_work/xray" version | awk 'NR == 1 { v = $2 } END { print v }')" = "${NGP_XRAY_RELEASE#v}" ] || ngp_error xray_release_version_mismatch
 }
 
 ngp_xray_ensure_service() {
@@ -99,8 +99,12 @@ ngp_xray_ensure_service() {
     systemd)
       xray_service_file=/etc/systemd/system/nodeget-xray.service
       if ngp_root test -L "$xray_service_file"; then ngp_error xray_service_not_owned; fi
-      if ngp_root systemctl cat nodeget-xray.service >/dev/null 2>&1; then
-        ngp_root systemctl cat nodeget-xray.service | grep -q '^# Managed by NodeGet Xray$' || ngp_error xray_service_not_owned
+      if xray_unit_content="$(ngp_root systemctl cat nodeget-xray.service 2>/dev/null)"; then
+        printf '%s\n' "$xray_unit_content" | awk '$0 == "# Managed by NodeGet Xray" { found = 1 } END { exit(found ? 0 : 1) }' || ngp_error xray_service_not_owned
+        return
+      fi
+      if ngp_root test -e "$xray_service_file"; then
+        ngp_root cat "$xray_service_file" | awk '$0 == "# Managed by NodeGet Xray" { found = 1 } END { exit(found ? 0 : 1) }' || ngp_error xray_service_not_owned
         return
       fi
       cat > "$xray_work/service" <<EOF
@@ -127,7 +131,7 @@ EOF
       xray_service_file=/etc/init.d/nodeget-xray
       if ngp_root test -L "$xray_service_file"; then ngp_error xray_service_not_owned; fi
       if ngp_root test -e "$xray_service_file"; then
-        ngp_root cat "$xray_service_file" | grep -q '^# Managed by NodeGet Xray$' || ngp_error xray_service_not_owned
+        ngp_root cat "$xray_service_file" | awk '$0 == "# Managed by NodeGet Xray" { found = 1 } END { exit(found ? 0 : 1) }' || ngp_error xray_service_not_owned
         return
       fi
       cat > "$xray_work/service" <<EOF

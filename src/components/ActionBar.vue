@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
                 <button
                   class="more-item danger"
                   role="menuitem"
-                  :disabled="commandRunning"
+                  :disabled="commandRunning || loadingState"
                   @click="withClose(deleteInbound)()"
                 >
                   删除当前入站
@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
               <button
                 class="more-item danger"
                 role="menuitem"
-                :disabled="batchMode || commandRunning"
+                :disabled="batchMode || commandRunning || loadingState"
                 @click="withClose(uninstallAll)()"
               >
                 移除面板配置

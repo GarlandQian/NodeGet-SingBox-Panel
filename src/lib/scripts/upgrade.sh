@@ -1,7 +1,7 @@
 CONFIG_FILE="/etc/sing-box/config.json"
 
 current_bin="$(ngp_singbox_bin)" || ngp_error "missing_sing-box"
-current_version="$("$current_bin" version 2>/dev/null | head -n 1 | awk '{print $NF}')"
+current_version="$("$current_bin" version 2>/dev/null | awk 'NR == 1 { v = $NF } END { print v }')"
 ngp_require_command curl curl
 
 migration_count="${NGP_MIGRATION_COUNT:-0}"
@@ -142,7 +142,7 @@ if [ "$binary_update_needed" -eq 1 ]; then
 
   libc_suffix=""
   if [ -f /etc/alpine-release ] || \
-    { command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl; }; then
+    { command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -i musl >/dev/null; }; then
     libc_suffix="-musl"
   fi
 
@@ -176,7 +176,7 @@ if [ "$binary_update_needed" -eq 1 ]; then
     ngp_error "release_binary_missing"
   fi
   chmod 0755 "$downloaded_bin"
-  downloaded_version="$("$downloaded_bin" version 2>/dev/null | head -n 1 | awk '{print $NF}')"
+  downloaded_version="$("$downloaded_bin" version 2>/dev/null | awk 'NR == 1 { v = $NF } END { print v }')"
   if [ "$downloaded_version" != "$release_version" ]; then
     ngp_error "release_version_mismatch"
   fi

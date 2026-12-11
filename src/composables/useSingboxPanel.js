@@ -854,6 +854,18 @@ function applyDeployResult(payload, result) {
   inbounds.value = payload.nextInbounds;
 }
 
+async function ensureFreshStateForAction(actionLabel) {
+  if (stateReady.value) return true;
+  await refreshState();
+  if (!stateReady.value) {
+    reportCommandFailure(
+      `无法读取节点状态，已停止${actionLabel}以避免覆盖现有配置${stateError.value ? `：${stateError.value}` : ""}`,
+    );
+    return false;
+  }
+  return true;
+}
+
 async function saveInbound() {
   commandError.value = "";
   if (!stateReady.value) {
@@ -889,10 +901,13 @@ async function saveInbound() {
   const before = inbounds.value.slice();
   const ctrl = newAbortController();
   commandRunning.value = true;
+  let remoteAttempted = false;
+  let shouldResync = false;
   try {
     await ensureRealityKeypair();
     const replaceId = isEditing.value ? selectedInboundId.value : null;
     const payload = buildPayload({ replaceId });
+    remoteAttempted = true;
     const result = await persistPayload(token, uuid, ctrl, payload);
     applyDeployResult(payload, result);
     await syncPortJump(token, uuid, ctrl, before, payload.nextInbounds);
@@ -906,7 +921,10 @@ async function saveInbound() {
       `${action === "update-inbound" ? "入站修改已保存" : "入站已添加"}${nextHopSuffix}`,
     );
   } catch (e) {
-    stateReady.value = false;
+    if (remoteAttempted) {
+      stateReady.value = false;
+      shouldResync = !isAbort(e);
+    }
     if (isAbort(e)) return;
     reportCommandFailure(errorMessage(e));
     pushRun(action, false, errorMessage(e));
@@ -914,15 +932,15 @@ async function saveInbound() {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
   }
+  if (shouldResync) {
+    void refreshState();
+  }
 }
 
 async function deleteInbound() {
   commandError.value = "";
-  if (!stateReady.value) {
-    reportCommandFailure("请先成功读取节点状态，避免覆盖现有配置");
-    return;
-  }
-  if (selectedInboundId.value == null) {
+  const dropId = selectedInboundId.value;
+  if (dropId == null) {
     reportCommandFailure("没有选中的入站");
     return;
   }
@@ -935,12 +953,19 @@ async function deleteInbound() {
     reportCommandFailure(errorMessage(e));
     return;
   }
-  const dropId = selectedInboundId.value;
+  if (!(await ensureFreshStateForAction("删除入站"))) return;
+  if (!inbounds.value.some((it) => it.id === dropId)) {
+    showNotification("该入站已不存在，列表已刷新", "info");
+    return;
+  }
   const before = inbounds.value.slice();
   const ctrl = newAbortController();
   commandRunning.value = true;
+  let remoteAttempted = false;
+  let shouldResync = false;
   try {
     const payload = buildPayload({ dropId });
+    remoteAttempted = true;
     const result = await persistPayload(token, uuid, ctrl, payload);
     applyDeployResult(payload, result);
     await syncPortJump(token, uuid, ctrl, before, payload.nextInbounds);
@@ -948,13 +973,19 @@ async function deleteInbound() {
     pushRun("delete-inbound", true, result.rawOutput);
     showNotification("入站已删除");
   } catch (e) {
-    stateReady.value = false;
+    if (remoteAttempted) {
+      stateReady.value = false;
+      shouldResync = !isAbort(e);
+    }
     if (isAbort(e)) return;
     reportCommandFailure(errorMessage(e));
     pushRun("delete-inbound", false, errorMessage(e));
   } finally {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
+  }
+  if (shouldResync) {
+    void refreshState();
   }
 }
 
@@ -971,6 +1002,7 @@ async function controlAction(action) {
   }
   const ctrl = newAbortController();
   commandRunning.value = true;
+  let shouldResync = false;
   try {
     const engine = serviceEngine.value;
     const result = await (engine === "xray" ? controlXrayService : controlSingboxService)(client, token, uuid, action, {
@@ -991,12 +1023,16 @@ async function controlAction(action) {
     showNotification(`${engine === "xray" ? "Xray" : "sing-box"}：${successMessages[action] || "服务操作已完成"}`);
   } catch (e) {
     stateReady.value = false;
+    shouldResync = !isAbort(e);
     if (isAbort(e)) return;
     reportCommandFailure(errorMessage(e));
     pushRun(action, false, errorMessage(e));
   } finally {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
+  }
+  if (shouldResync) {
+    void refreshState();
   }
 }
 
@@ -1043,6 +1079,7 @@ async function upgradeSingboxAction() {
   const ctrl = newAbortController();
   commandRunning.value = true;
   showNotification("正在检查并升级 sing-box...", "info", 6000);
+  let shouldResync = false;
   try {
     const result = await upgradeSingbox(
       client,
@@ -1077,6 +1114,7 @@ async function upgradeSingboxAction() {
     showNotification(`${versionMessage}${migrationMessage}`, "success", 6000);
   } catch (e) {
     stateReady.value = false;
+    shouldResync = !isAbort(e);
     if (isAbort(e)) return;
     const rawMessage = errorMessage(e);
     reportCommandFailure(`升级失败：${upgradeErrorMessage(e)}`);
@@ -1084,6 +1122,9 @@ async function upgradeSingboxAction() {
   } finally {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
+  }
+  if (shouldResync) {
+    void refreshState();
   }
 }
 
@@ -1102,6 +1143,7 @@ async function upgradeXrayAction() {
   const ctrl = newAbortController();
   commandRunning.value = true;
   showNotification("正在下载、校验并更新 Xray…", "info", 6000);
+  let shouldResync = false;
   try {
     const result = await deployXrayState(client, requireToken(), requireSelectedUuid(), {
       upgrade: true,
@@ -1113,6 +1155,7 @@ async function upgradeXrayAction() {
     showNotification(`Xray 已更新至兼容基线 ${result.version}`);
   } catch (e) {
     stateReady.value = false;
+    shouldResync = !isAbort(e);
     if (isAbort(e)) return;
     reportCommandFailure(`Xray 更新失败，请重新读取状态：${errorMessage(e)}`);
     pushRun("upgrade", false, errorMessage(e), { engine: "xray" });
@@ -1120,14 +1163,23 @@ async function upgradeXrayAction() {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
   }
+  if (shouldResync) {
+    void refreshState();
+  }
 }
 
 async function uninstallAll() {
   commandError.value = "";
-  if (!stateReady.value) {
-    reportCommandFailure("请先成功读取节点状态，避免覆盖现有配置");
+  let token;
+  let uuid;
+  try {
+    token = requireToken();
+    uuid = requireSelectedUuid();
+  } catch (e) {
+    reportCommandFailure(errorMessage(e));
     return;
   }
+  if (!(await ensureFreshStateForAction("移除面板配置"))) return;
   const confirmed = await requestConfirmation({
     title: "移除面板配置",
     message: "确认移除两个内核中面板管理的入站、下一跳和端口跳跃？其他配置、程序和服务将保留；按内核分别执行，若部分失败需重新读取状态。",
@@ -1138,17 +1190,10 @@ async function uninstallAll() {
     showNotification("已取消移除面板配置", "info");
     return;
   }
-  let token;
-  let uuid;
-  try {
-    token = requireToken();
-    uuid = requireSelectedUuid();
-  } catch (e) {
-    reportCommandFailure(errorMessage(e));
-    return;
-  }
   const ctrl = newAbortController();
   commandRunning.value = true;
+  let remoteAttempted = false;
+  let shouldResync = false;
   try {
     const outputs = [];
     for (const engine of ["singbox", "xray"]) {
@@ -1157,24 +1202,32 @@ async function uninstallAll() {
       if (!managed.length) continue;
       const payload = buildEngineDeployment(engine,
         before.filter((entry) => getEntryEngine(entry) !== engine), deploymentSnapshot());
+      remoteAttempted = true;
       const result = await persistPayload(token, uuid, ctrl, payload);
       applyDeployResult(payload, result);
       await syncPortJump(token, uuid, ctrl, before, payload.nextInbounds);
       outputs.push(result.rawOutput);
     }
+    remoteAttempted = true;
     const result = await uninstallSingbox(client, token, uuid, { signal: ctrl.signal });
     inbounds.value = [];
     selectInbound(null);
     pushRun("uninstall", true, [...outputs, result.rawOutput].filter(Boolean).join("\n"));
     showNotification("面板配置已移除");
   } catch (e) {
-    stateReady.value = false;
+    if (remoteAttempted) {
+      stateReady.value = false;
+      shouldResync = !isAbort(e);
+    }
     if (isAbort(e)) return;
     reportCommandFailure(errorMessage(e));
     pushRun("uninstall", false, errorMessage(e));
   } finally {
     if (pendingAbort === ctrl) pendingAbort = null;
     commandRunning.value = false;
+  }
+  if (shouldResync) {
+    void refreshState();
   }
 }
 

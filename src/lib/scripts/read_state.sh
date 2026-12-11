@@ -3,7 +3,7 @@ META_FILE="/etc/nodeget-singbox-panel/nodeget.json"
 LEGACY_META_FILE="/etc/sing-box/nodeget.json"
 
 if command -v sing-box >/dev/null 2>&1; then
-  printf 'NGP_SINGBOX_VERSION=%s\n' "$(sing-box version 2>/dev/null | head -n 1 | awk '{print $NF}' || echo unknown)"
+  printf 'NGP_SINGBOX_VERSION=%s\n' "$(sing-box version 2>/dev/null | awk 'NR == 1 { v = $NF } END { if (v != "") print v; else exit 1 }' || echo unknown)"
   printf 'NGP_SINGBOX_BIN=%s\n' "$(ngp_singbox_bin 2>/dev/null || echo unknown)"
 else
   printf 'NGP_SINGBOX_VERSION=%s\n' "missing"

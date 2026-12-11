@@ -360,7 +360,7 @@ assert.throws(() => assertPortAvailable({ entries: [], foreign: [{ listen_port: 
 // Exercise the real transaction body in isolated temp paths with fake services/binaries.
 const taskDir = mkdtempSync(join(tmpdir(), "nodeget-xhttp-verify-"));
 const sha = (file) => existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "absent";
-const fakeBinary = (version) => `#!/bin/sh\nif [ "$1" = version ]; then echo 'Xray ${version}'; exit; fi\ncase "$4" in *.json) ;; *) echo 'Failed to get format'; exit 23;; esac\nnode -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$4" || exit 23\nif grep -q 'invalid-nodeget-test' "$4"; then exit 1; fi\nexit 0\n`;
+const fakeBinary = (version) => `#!/bin/sh\nif [ "$1" = version ]; then printf 'Xray ${version} (Xray, Penetrates Everything.)\\nA unified platform for anti-censorship.\\n'; exit; fi\ncase "$4" in *.json) ;; *) echo 'Failed to get format'; exit 23;; esac\nnode -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$4" || exit 23\nif grep -q 'invalid-nodeget-test' "$4"; then exit 1; fi\nexit 0\n`;
 try {
   const root = join(taskDir, "config");
   const bin = join(taskDir, "bin", "xray");
@@ -383,7 +383,15 @@ ngp_service_active() { if [ -f '${active}' ]; then echo active; else echo inacti
 ngp_service_enabled() { echo enabled; }
 ngp_service_manager() { echo systemd; }
 ngp_service_reload() { :; }
-systemctl() { [ "$1" = cat ] && [ -f '${unitFile}' ] && cat '${unitFile}'; }
+systemctl() {
+  if [ "$1" = cat ] && [ -f '${unitFile}' ]; then
+    printf '# %s\n' '${unitFile}'
+    cat '${unitFile}'
+    printf '\n# tail-padding\n'
+    return 0
+  fi
+  return 1
+}
 ngp_service_enable() { :; }
 ngp_service_disable() { :; }
 ngp_service_start() { touch '${active}'; }
@@ -404,7 +412,7 @@ ngp_write_root_file() { mkdir -p "$(dirname "$2")"; cp "$1" "$2"; chmod "$3" "$2
     .replaceAll("/etc/init.d/nodeget-xray", initFile);
   const executeIsolated = (script, manager = null) => {
     const serviceHelpers = manager ? helpers.replace("ngp_service_manager() { echo systemd; }", `ngp_service_manager() { echo ${manager}; }`) : helpers;
-    return spawnSync("sh", ["-c", `set -eu\n${serviceHelpers}\n${isolate(script)}`], { encoding: "utf8" });
+    return spawnSync("sh", ["-c", `set -eu\n(set -o pipefail) 2>/dev/null && set -o pipefail || true\n${serviceHelpers}\n${isolate(script)}`], { encoding: "utf8" });
   };
   const prepareDeploy = (script, { downloadFailure = false, manager = null, legacyStage = false, invalidJson = false } = {}) => {
     let isolated = script.slice(script.indexOf("export NGP_XRAY_RELEASE="))
@@ -527,12 +535,16 @@ ngp_xray_prepare`);
   assert.equal(systemdDeploy.status, 0, systemdDeploy.stdout + systemdDeploy.stderr);
   assert.ok(readFileSync(unitFile, "utf8").includes(`ExecStart=${bin} run -config ${cfg}`));
   assert.ok(!readFileSync(unitFile, "utf8").includes("sing-box"));
+  const systemdRedeploy = run({}, { manager: "systemd" });
+  assert.equal(systemdRedeploy.status, 0, systemdRedeploy.stdout + systemdRedeploy.stderr);
   const openrcDeploy = run({}, { manager: "openrc" });
   assert.equal(openrcDeploy.status, 0, openrcDeploy.stdout + openrcDeploy.stderr);
   const initSyntax = spawnSync("sh", ["-n", initFile], { encoding: "utf8" });
   assert.equal(initSyntax.status, 0, initSyntax.stderr);
   assert.equal(statSync(initFile).mode & 0o777, 0o755);
   assert.ok(readFileSync(initFile, "utf8").includes(`command="${bin}"`));
+  const openrcRedeploy = run({}, { manager: "openrc" });
+  assert.equal(openrcRedeploy.status, 0, openrcRedeploy.stdout + openrcRedeploy.stderr);
   const control = (action) => {
     const script = buildXrayControlScript(action);
     return executeIsolated(script.slice(script.indexOf("export NGP_ACTION=")));
