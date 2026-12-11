@@ -19,7 +19,14 @@ import { validateXhttpForm, validateXhttpShareUri, XHTTP_TLS_PROTOCOL, XRAY_RELE
 import { parseNextHopUri } from "@/lib/nextHop";
 import { buildEngineDeployment, assertPortAvailable } from "@/lib/deployment";
 import { migrateSingBoxConfigFor114 } from "@/lib/configMigration";
-import { realityCandidateDomain, setRealityTarget, parseRealityTargetOutput } from "@/lib/realityTools";
+import {
+  REALITY_BUILTIN_CATALOG,
+  REALITY_SNI_STATUS_URL,
+  parseSniStatusMarkdown,
+  realityCandidateDomain,
+  setRealityTarget,
+  parseRealityTargetOutput,
+} from "@/lib/realityTools";
 import { generateLocalRealityKeypair } from "@/lib/realityKeypair";
 import { canonicalPortJumpRange, parsePortJumpRange, toIptablesMultiportSpec } from "@/lib/portJump";
 import {
@@ -31,6 +38,7 @@ import {
   deployNodeState,
   deployXrayState,
   controlXrayService,
+  fetchRealitySniStatusFromNode,
   listNodeNames,
   listNodeUuids,
   readNodeIpAddresses,
@@ -50,6 +58,8 @@ import { useFormValidation } from "./useFormValidation";
 
 const HISTORY_STORAGE_KEY = "nodeget-singbox-panel:runs:v1";
 const HISTORY_LIMIT = 50;
+const REALITY_CATALOG_STORAGE_KEY = "nodeget-singbox-panel:reality-sni-catalog:v1";
+const REALITY_CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
 const HISTORY_FILTERS = {
   all: () => true,
   deploy: (run) => /(add-inbound|update-inbound|delete-inbound|batch-deploy)/.test(run.action),
@@ -73,6 +83,41 @@ function loadHistory() {
 function saveHistory(runs) {
   try {
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(runs.slice(0, HISTORY_LIMIT)));
+  } catch {
+    /* ignore quota errors */
+  }
+}
+
+function isValidRealityCatalog(catalog) {
+  return Boolean(
+    catalog &&
+      typeof catalog === "object" &&
+      Array.isArray(catalog.groups) &&
+      catalog.groups.length > 0 &&
+      catalog.groups.every(
+        (group) =>
+          group &&
+          typeof group.region === "string" &&
+          Array.isArray(group.items) &&
+          group.items.some((item) => item && typeof item.domain === "string"),
+      ),
+  );
+}
+
+function loadRealityCatalog() {
+  try {
+    const raw = localStorage.getItem(REALITY_CATALOG_STORAGE_KEY);
+    if (!raw) return REALITY_BUILTIN_CATALOG;
+    const parsed = JSON.parse(raw);
+    return isValidRealityCatalog(parsed) ? parsed : REALITY_BUILTIN_CATALOG;
+  } catch {
+    return REALITY_BUILTIN_CATALOG;
+  }
+}
+
+function saveRealityCatalog(catalog) {
+  try {
+    localStorage.setItem(REALITY_CATALOG_STORAGE_KEY, JSON.stringify(catalog));
   } catch {
     /* ignore quota errors */
   }
@@ -133,6 +178,9 @@ const realityForm = reactive({
 const realityRunning = ref(false);
 const realityError = ref("");
 const realityResult = ref(null);
+const realityCatalog = ref(loadRealityCatalog());
+const realityCatalogSyncing = ref(false);
+const realityCatalogError = ref("");
 
 const validation = useFormValidation();
 
@@ -287,6 +335,8 @@ function errorMessage(error) {
     xray_config_missing: "尚无 Xray 配置，请先添加 XHTTP 入站",
     singbox_config_rejected: "sing-box 配置检查失败，未执行启动或重启",
     xray_service_start_failed: "Xray 启动/重启后状态异常，请重新读取节点状态和检查服务日志",
+    reality_scanner_download_failed: "下载 RealiTLScanner 失败，请检查节点访问 GitHub 的网络状态",
+    reality_checker_download_failed: "下载 RealityChecker 失败，请检查节点访问 GitHub 的网络状态",
   };
   const friendly = Object.entries(errors).find(([code]) => raw.includes(code))?.[1];
   if (friendly && (raw.includes("xray_config_rejected") || raw.includes("singbox_config_rejected"))) {
@@ -1195,6 +1245,75 @@ function verifyRealityTargets(targets, signal) {
   return checkRealityDomains(client, requireToken(), requireSelectedUuid(), targets, { signal });
 }
 
+async function syncRealityCatalog({ force = false, silent = false } = {}) {
+  const current = realityCatalog.value;
+  if (
+    !force &&
+    current?.source === "remote" &&
+    Number.isFinite(current?.syncedAt) &&
+    Date.now() - current.syncedAt < REALITY_CATALOG_TTL_MS
+  ) {
+    return current;
+  }
+  if (realityCatalogSyncing.value) return current;
+
+  realityCatalogSyncing.value = true;
+  realityCatalogError.value = "";
+  let nextCatalog = null;
+  let lastError = null;
+
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+  try {
+    if (typeof fetch !== "function") throw new Error("fetch unavailable");
+    const response = await fetch(REALITY_SNI_STATUS_URL, {
+      cache: "no-store",
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const markdown = await response.text();
+    nextCatalog = { ...parseSniStatusMarkdown(markdown), via: "browser" };
+  } catch (error) {
+    lastError = error;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  if (!nextCatalog && selectedUuid.value?.trim() && initialContext.token) {
+    try {
+      nextCatalog = await fetchRealitySniStatusFromNode(
+        client,
+        initialContext.token,
+        selectedUuid.value.trim(),
+      );
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  try {
+    if (!nextCatalog) {
+      realityCatalogError.value = errorMessage(lastError || new Error("无法获取最新 SNI 清单"));
+      if (!silent) {
+        showNotification(`同步最新 SNI 清单失败：${realityCatalogError.value}`, "warning", 4500);
+      }
+      return realityCatalog.value;
+    }
+    realityCatalog.value = nextCatalog;
+    saveRealityCatalog(nextCatalog);
+    realityCatalogError.value = "";
+    if (!silent) {
+      const totalCount = nextCatalog.groups.reduce((sum, group) => sum + group.items.length, 0);
+      const viaLabel = nextCatalog.via === "node" ? "经节点" : "在线";
+      const dateSuffix = nextCatalog.updatedAt ? `（${nextCatalog.updatedAt}）` : "";
+      showNotification(`已${viaLabel}同步 ${totalCount} 个纯源站域名${dateSuffix}`);
+    }
+    return nextCatalog;
+  } finally {
+    realityCatalogSyncing.value = false;
+  }
+}
+
 async function copyUri() {
   if (!connectionInfo.value?.uri) {
     reportCommandFailure("当前没有可复制的 URI");
@@ -1517,6 +1636,9 @@ export function useSingboxPanel() {
     realityRunning,
     realityError,
     realityResult,
+    realityCatalog,
+    realityCatalogSyncing,
+    realityCatalogError,
     // computeds
     protocol,
     isEditing,
@@ -1545,6 +1667,7 @@ export function useSingboxPanel() {
     applyRealityCandidate,
     verifyCurrentRealityTarget,
     verifyRealityTargets,
+    syncRealityCatalog,
     copyUri,
     copyAllUris,
     toggleBatchMode,

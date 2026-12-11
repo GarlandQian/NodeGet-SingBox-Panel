@@ -43,7 +43,10 @@ require_command() {
 
 download_file() {
   require_command curl curl
-  curl -fL --retry 3 --connect-timeout 10 -o "$2.tmp" "$1"
+  if ! curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "$2.tmp" "$1"; then
+    rm -f "$2.tmp"
+    return 1
+  fi
   mv "$2.tmp" "$2"
 }
 
@@ -81,7 +84,20 @@ ensure_reali_tls_scanner() {
   arch="$(uname -m)"
   case "$arch" in
     x86_64|amd64)
-      download_file "https://github.com/XTLS/RealiTLScanner/releases/latest/download/RealiTLScanner-linux-64" "$REALITL"
+      if ! download_file "https://github.com/XTLS/RealiTLScanner/releases/latest/download/RealiTLScanner-linux-amd64" "$REALITL" &&
+         ! download_file "https://github.com/XTLS/RealiTLScanner/releases/latest/download/RealiTLScanner-linux-64" "$REALITL"; then
+        ngp_error reality_scanner_download_failed
+      fi
+      chmod +x "$REALITL"
+      ;;
+    aarch64|arm64)
+      if ! download_file "https://github.com/XTLS/RealiTLScanner/releases/latest/download/RealiTLScanner-linux-arm64" "$REALITL"; then
+        if command -v go >/dev/null 2>&1; then
+          GOBIN="$TOOL_DIR" go install github.com/XTLS/RealiTLScanner@latest
+        else
+          ngp_error reality_scanner_download_failed
+        fi
+      fi
       chmod +x "$REALITL"
       ;;
     *)
@@ -89,8 +105,7 @@ ensure_reali_tls_scanner() {
         GOBIN="$TOOL_DIR" go install github.com/XTLS/RealiTLScanner@latest
         chmod +x "$REALITL"
       else
-        echo "NGP_REALITY_ERROR=unsupported_reali_tls_scanner_arch_$arch"
-        exit 1
+        ngp_error "unsupported_reali_tls_scanner_arch_$arch"
       fi
       ;;
   esac
@@ -117,7 +132,9 @@ ensure_reality_checker() {
   zip_path="$WORK_DIR/$asset"
   extract_dir="$WORK_DIR/reality-checker"
   mkdir -p "$extract_dir"
-  download_file "https://github.com/V2RaySSR/RealityChecker/releases/latest/download/$asset" "$zip_path"
+  if ! download_file "https://github.com/V2RaySSR/RealityChecker/releases/latest/download/$asset" "$zip_path"; then
+    ngp_error reality_checker_download_failed
+  fi
   extract_zip "$zip_path" "$extract_dir"
   found="$(find "$extract_dir" -type f -name 'reality-checker' | head -n 1)"
   if [ -z "$found" ]; then
@@ -139,7 +156,7 @@ check_csv="$WORK_DIR/reality-check.csv"
 scan_log="$WORK_DIR/reality-scan.log"
 check_log="$WORK_DIR/reality-check.log"
 
-printf '%s' "$TARGETS_B64" | base64 -d \
+printf '%s' "$TARGETS_B64" | ngp_base64_decode \
   | awk '{$1=$1}; NF && $0 !~ /^#/ {print}' > "$target_file"
 if [ ! -s "$target_file" ]; then
   echo "NGP_REALITY_ERROR=empty_targets"
@@ -150,7 +167,7 @@ printf 'NGP_REALITY_TOOL_DIR=%s\n' "$TOOL_DIR"
 printf 'NGP_REALITY_TARGET_COUNT=%s\n' "$(wc -l < "$target_file" | tr -d ' ')"
 
 scan_exit=0
-timeout "$SCAN_DURATION"s "$REALITL" \
+timeout "$SCAN_DURATION" "$REALITL" \
   -in "$target_file" \
   -port "$SCAN_PORT" \
   -thread "$SCAN_THREADS" \

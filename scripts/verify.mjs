@@ -20,10 +20,12 @@ import { generateLocalRealityKeypair } from "../src/lib/realityKeypair.js";
 import {
   checkRealityDomain,
   checkRealityDomains,
+  fetchRealitySniStatusFromNode,
   readNodeIpAddresses,
   runExecuteTask,
 } from "../src/lib/nodeget.js";
 import {
+  REALITY_BUILTIN_CATALOG,
   REALITY_DOMAIN_GROUPS,
   findRealityDomainRegion,
   formatRealityCheckStatus,
@@ -31,11 +33,16 @@ import {
   normalizeRealityDomain,
   parseRealityCheckOutput,
   parseRealityTargetInput,
+  parseSniStatusMarkdown,
   realityCandidateDomain,
   setRealityTarget,
   suggestScanCidrFromIp,
 } from "../src/lib/realityTools.js";
-import { buildControlScript, buildUpgradeScript } from "../src/lib/scripts.js";
+import {
+  buildControlScript,
+  buildRealityScanScript,
+  buildUpgradeScript,
+} from "../src/lib/scripts.js";
 import {
   buildShareUri,
   formatHostPort,
@@ -102,11 +109,52 @@ for (let index = 0; index < 512; index += 1) {
   assert.equal(blankForm.transportHost, "");
 }
 
+assert.equal(REALITY_BUILTIN_CATALOG.groups.length, 10);
+assert.equal(REALITY_DOMAIN_GROUPS.length, 10);
+assert.equal(
+  REALITY_DOMAIN_GROUPS.reduce((sum, [, domains]) => sum + domains.length, 0),
+  35,
+);
 for (const [, domains] of REALITY_DOMAIN_GROUPS) {
   for (const domain of domains) assert.equal(normalizeRealityDomain(domain), domain);
 }
 assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "www.example.test" }), "www.example.test");
 assert.equal(realityCandidateDomain({ certDomain: "*.example.test", origin: "192.0.2.1" }), "");
+
+const sampleSniMarkdown = [
+  "# REALITY 9 大地区纯源站 (Direct) 优选 SNI 每日健康巡检看板",
+  "> 最后巡检时间：**2026-12-11 00:00 UTC+8**（由 GitHub Actions 每日定时自动探测）",
+  "## 全球通用兜底池 (Global)",
+  "| 域名 | 说明 | 状态 | TLS | ALPN | HTTP | CDN | 握手延迟 | 备注 |",
+  "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | ---: | :--- |",
+  "| `www.openssl.org` | OpenSSL 加密库官网 | **PASS** | TLSv1.3 | h2 | 200 | Direct | 105 ms | OK |",
+  "| `www.debian.org` | Debian Linux 官网 | **PASS** | TLSv1.3 | h2 | 200 | Direct | 554 ms | OK |",
+  "| `warn.example.test` | 异常站点 | **WARN** | TLSv1.2 | http/1.1 | 301 | CF | 100 ms | Redirect |",
+  "## 香港 (HK)",
+  "| 域名 | 说明 | 状态 | TLS | ALPN | HTTP | CDN | 握手延迟 | 备注 |",
+  "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | ---: | :--- |",
+  "| `lib.hku.hk` | 香港大学图书馆 | **PASS** | TLSv1.3 | h2 | 200 | Direct | 1085 ms | OK |",
+  "| `mirror.xtom.com.hk` | 香港 xTom 开源镜像站 | **PASS** | TLSv1.3 | h2 | 200 | Direct | 488 ms | OK |",
+  "## 日本 (JP)",
+  "| 域名 | 说明 | 状态 | TLS | ALPN | HTTP | CDN | 握手延迟 | 备注 |",
+  "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | ---: | :--- |",
+  "| `www.yahoo.co.jp` | 日本雅虎门户 | **PASS** | TLSv1.3 | h2 | 200 | Direct | 871 ms | OK |",
+].join("\n");
+const parsedCatalog = parseSniStatusMarkdown(sampleSniMarkdown);
+assert.equal(parsedCatalog.source, "remote");
+assert.equal(parsedCatalog.updatedAt, "2026-12-11 00:00 UTC+8");
+assert.deepEqual(
+  parsedCatalog.groups.map((group) => [group.region, group.items.map((item) => item.domain)]),
+  [
+    ["通用", ["www.openssl.org", "www.debian.org"]],
+    ["中国香港", ["lib.hku.hk", "mirror.xtom.com.hk"]],
+    ["日本", ["www.yahoo.co.jp"]],
+  ],
+);
+assert.equal(parsedCatalog.groups[0].items[0].desc, "OpenSSL 加密库官网");
+assert.equal(parsedCatalog.groups[0].items[0].cdn, "Direct");
+assert.equal(findRealityDomainRegion("mirror.xtom.com.hk", parsedCatalog.groups), "中国香港");
+assert.throws(() => parseSniStatusMarkdown("# empty"), /无法识别/);
 
 assert.deepEqual(parseRealityTargetInput("https://www.hku.hk/index.html"), { host: "www.hku.hk", port: null });
 assert.deepEqual(parseRealityTargetInput("https://www.hku.hk:8443/path"), { host: "www.hku.hk", port: 8443 });
@@ -128,7 +176,8 @@ assert.equal(guessRealityRegion("ca-yvr"), "加拿大");
 assert.equal(guessRealityRegion("canary-01"), "");
 assert.equal(guessRealityRegion("russia-node"), "");
 
-assert.equal(findRealityDomainRegion("WWW.SONY.JP."), "日本");
+assert.equal(findRealityDomainRegion("WWW.YAHOO.CO.JP."), "日本");
+assert.equal(findRealityDomainRegion("lib.hku.hk", REALITY_BUILTIN_CATALOG.groups), "中国香港");
 assert.equal(findRealityDomainRegion("unknown.example"), "");
 
 assert.equal(suggestScanCidrFromIp("198.51.100.8"), "198.51.100.0/24");
@@ -155,26 +204,71 @@ assert.equal(targetFormH2.transportHost, "custom.example.test");
 
 const parsedItems = parseRealityCheckOutput([
   "NGP_TLS_ITEM=a.example|443|ok|h2|0.017120|",
+  "NGP_TLS_ITEM=d.example|443|ok|h2|0.021000||200|Direct",
+  "NGP_TLS_ITEM=e.example|443|ok|h2|0.015000||200|CF",
+  "NGP_TLS_ITEM=f.example|443|ok|h2|0.019000|https://target.example|301|Direct",
   "NGP_TLS_ITEM=b.example|443|no_h2|http/1.1|0.010000|",
-  "NGP_TLS_ITEM=c.example|443|timeout|none||timed out",
+  "NGP_TLS_ITEM=c.example|443|timeout|none||timed out||",
 ].join("\n"));
 assert.deepEqual(parsedItems, [
-  { host: "a.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "" },
-  { host: "b.example", port: 443, status: "no_h2", ok: false, alpn: "http/1.1", elapsedMs: 10, detail: "" },
-  { host: "c.example", port: 443, status: "timeout", ok: false, alpn: "none", elapsedMs: null, detail: "timed out" },
+  {
+    host: "a.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "",
+    httpCode: null, cdn: "", isRedirect: false, hasPublicCdn: false, warnings: [],
+  },
+  {
+    host: "d.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 21, detail: "",
+    httpCode: 200, cdn: "Direct", isRedirect: false, hasPublicCdn: false, warnings: [],
+  },
+  {
+    host: "e.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 15, detail: "",
+    httpCode: 200, cdn: "CF", isRedirect: false, hasPublicCdn: true, warnings: ["检测到 CF CDN"],
+  },
+  {
+    host: "f.example", port: 443, status: "ok", ok: true, alpn: "h2", elapsedMs: 19, detail: "https://target.example",
+    httpCode: 301, cdn: "Direct", isRedirect: true, hasPublicCdn: false, warnings: ["HTTP 301 跳转"],
+  },
+  {
+    host: "b.example", port: 443, status: "no_h2", ok: false, alpn: "http/1.1", elapsedMs: 10, detail: "",
+    httpCode: null, cdn: "", isRedirect: false, hasPublicCdn: false, warnings: [],
+  },
+  {
+    host: "c.example", port: 443, status: "timeout", ok: false, alpn: "none", elapsedMs: null, detail: "timed out",
+    httpCode: null, cdn: "", isRedirect: false, hasPublicCdn: false, warnings: [],
+  },
 ]);
 assert.equal(formatRealityCheckStatus(parsedItems[0]).tone, "ok");
 assert.equal(formatRealityCheckStatus(parsedItems[0]).short, "17 ms");
-assert.equal(formatRealityCheckStatus(parsedItems[1]).short, "无 h2");
-assert.equal(formatRealityCheckStatus(parsedItems[2]).short, "超时");
+assert.equal(formatRealityCheckStatus(parsedItems[1]).tone, "ok");
+assert.match(formatRealityCheckStatus(parsedItems[1]).text, /纯源站/);
+assert.equal(formatRealityCheckStatus(parsedItems[2]).tone, "warning");
+assert.equal(formatRealityCheckStatus(parsedItems[2]).short, "15 ms · CF");
+assert.equal(formatRealityCheckStatus(parsedItems[3]).tone, "warning");
+assert.equal(formatRealityCheckStatus(parsedItems[3]).short, "19 ms · HTTP 301");
+assert.equal(formatRealityCheckStatus(parsedItems[4]).short, "无 h2");
+assert.equal(formatRealityCheckStatus(parsedItems[5]).short, "超时");
 
-const checkClient = mockTaskClient({ execute: "NGP_TLS_ITEM=test.example|8443|ok|h2|0.017120|" });
+const checkClient = mockTaskClient({ execute: "NGP_TLS_ITEM=test.example|8443|ok|h2|0.017120||200|Direct" });
 const checkOptions = { pollIntervalMs: 0, timeoutMs: 100 };
 assert.deepEqual(
   await checkRealityDomain(checkClient, "token", "uuid", "TEST.Example.", 8443, checkOptions),
-  { host: "test.example", port: 8443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "" },
+  {
+    host: "test.example", port: 8443, status: "ok", ok: true, alpn: "h2", elapsedMs: 17, detail: "",
+    httpCode: 200, cdn: "Direct", isRedirect: false, hasPublicCdn: false, warnings: [],
+  },
 );
 assert.deepEqual(checkClient.calls[0].params.task_type.execute.args.slice(-2), ["reality-check", "test.example:8443"]);
+
+const sniFetchClient = mockTaskClient({ execute: sampleSniMarkdown });
+const fetchedCatalog = await fetchRealitySniStatusFromNode(sniFetchClient, "token", "uuid", checkOptions);
+assert.equal(fetchedCatalog.via, "node");
+assert.equal(fetchedCatalog.groups.length, 3);
+
+const realitySniFetchScriptBody = readFileSync(
+  new URL("../src/lib/scripts/reality_sni_fetch.sh", import.meta.url),
+  "utf8",
+);
+const realitySniFetchSyntax = spawnSync("sh", ["-n"], { input: realitySniFetchScriptBody, encoding: "utf8" });
+assert.equal(realitySniFetchSyntax.status, 0, realitySniFetchSyntax.stderr);
 
 const noH2Result = await checkRealityDomain(
   mockTaskClient({ execute: "NGP_TLS_ITEM=test.example|443|no_h2|http/1.1|0.010000|" }),
@@ -247,7 +341,17 @@ const localProbe = spawnSync(
   { encoding: "utf8" },
 );
 assert.equal(localProbe.status, 0, localProbe.stderr);
-assert.match(localProbe.stdout, new RegExp(`^NGP_TLS_ITEM=127\\.0\\.0\\.1\\|${closedPort}\\|connect_failed\\|none\\|\\|`));
+assert.match(localProbe.stdout, new RegExp(`^NGP_TLS_ITEM=127\\.0\\.0\\.1\\|${closedPort}\\|connect_failed\\|none\\|\\|[^|]*\\|\\|\\s*$`));
+
+const realityScanScript = buildRealityScanScript({ targets: "198.51.100.0/24" });
+const realityScanSyntax = spawnSync("sh", ["-n"], { input: realityScanScript, encoding: "utf8" });
+assert.equal(realityScanSyntax.status, 0, realityScanSyntax.stderr);
+assert.match(realityScanScript, /RealiTLScanner-linux-amd64/);
+assert.match(realityScanScript, /RealiTLScanner-linux-arm64/);
+assert.match(realityScanScript, /curl -fsSL/);
+assert.match(realityScanScript, /timeout "\$SCAN_DURATION" "\$REALITL"/);
+assert.doesNotMatch(realityScanScript, /timeout "\$SCAN_DURATION"s/);
+assert.match(realityScanScript, /reality_scanner_download_failed/);
 
 const ipTaskClient = mockTaskClient({ ip: ["198.51.100.8", "2001:db8::8"] });
 const nodeAddresses = await readNodeIpAddresses(ipTaskClient, "token", "uuid", {

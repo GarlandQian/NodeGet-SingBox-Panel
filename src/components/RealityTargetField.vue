@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { getProtocol } from "@/lib/protocols";
 import {
-  REALITY_DOMAIN_GROUPS,
   findRealityDomainRegion,
   formatRealityCheckStatus,
   guessRealityRegion,
@@ -18,22 +17,42 @@ const {
   currentNodeName,
   form,
   protocol,
+  realityCatalog,
+  realityCatalogSyncing,
+  realityCatalogError,
   selectedInboundId,
   selectedProtocolId,
   selectedUuid,
+  syncRealityCatalog,
   validation,
   verifyCurrentRealityTarget,
   verifyRealityTargets,
 } = useSingboxPanel();
 
-const ALL_PRESETS = REALITY_DOMAIN_GROUPS.flatMap(([region, domains], regionIndex) =>
-  domains.map((domain, domainIndex) => ({
-    domain,
-    region,
-    order: regionIndex * 100 + domainIndex,
-  })),
-);
-const REGION_TABS = ["全部", ...REALITY_DOMAIN_GROUPS.map(([region]) => region)];
+const allPresets = computed(() => {
+  const groups = realityCatalog.value?.groups || [];
+  let order = 0;
+  return groups.flatMap((group) =>
+    (group.items || []).map((item) => ({
+      domain: item.domain,
+      desc: item.desc || "",
+      cdn: item.cdn || "",
+      region: group.region,
+      order: order++,
+    })),
+  );
+});
+const regionTabs = computed(() => [
+  "全部",
+  ...(realityCatalog.value?.groups || []).map((group) => group.region),
+]);
+const totalPresetsCount = computed(() => allPresets.value.length);
+const catalogSummaryText = computed(() => {
+  const catalog = realityCatalog.value;
+  const sourceLabel = catalog?.source === "remote" ? "SNI_STATUS.md" : "内置清单";
+  const updated = catalog?.updatedAt ? ` · ${catalog.updatedAt}` : "";
+  return `${sourceLabel}${updated} · ${totalPresetsCount.value} 站`;
+});
 
 const pickerOpen = ref(false);
 const search = ref("");
@@ -52,7 +71,9 @@ let batchAbort = null;
 
 const guessedRegion = computed(() => guessRealityRegion(currentNodeName.value));
 const normalizedCurrentHost = computed(() => normalizeRealityDomain(form.handshakeHost));
-const currentRegionTag = computed(() => findRealityDomainRegion(form.handshakeHost));
+const currentRegionTag = computed(() =>
+  findRealityDomainRegion(form.handshakeHost, realityCatalog.value?.groups),
+);
 const validPort = computed(() => {
   const port = Number(form.handshakePort);
   return Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -107,20 +128,26 @@ const statusBanner = computed(() => {
 const filteredEntries = computed(() => {
   const term = search.value.trim().toLowerCase();
   const port = targetPort.value;
-  return ALL_PRESETS.filter((item) => {
-    if (selectedRegion.value !== "全部" && item.region !== selectedRegion.value) return false;
-    if (!term) return true;
-    return item.domain.includes(term) || item.region.toLowerCase().includes(term);
-  })
+  return allPresets.value
+    .filter((item) => {
+      if (selectedRegion.value !== "全部" && item.region !== selectedRegion.value) return false;
+      if (!term) return true;
+      return (
+        item.domain.includes(term) ||
+        item.region.toLowerCase().includes(term) ||
+        item.desc.toLowerCase().includes(term)
+      );
+    })
     .map((item) => {
       const cached = getCached(item.domain, port);
       return { ...item, cached, spec: `${item.domain}:${port}` };
     })
     .sort((a, b) => {
       const rank = (entry) => {
-        if (entry.cached?.ok) return 0;
-        if (!entry.cached) return 1;
-        return 2;
+        if (entry.cached?.ok && !entry.cached?.warnings?.length) return 0;
+        if (entry.cached?.ok) return 1;
+        if (!entry.cached) return 2;
+        return 3;
       };
       const rankDiff = rank(a) - rank(b);
       if (rankDiff !== 0) return rankDiff;
@@ -154,14 +181,28 @@ watch(
     rpcError.value = "";
     recommendNote.value = "";
     userPickedRegion.value = false;
-    selectedRegion.value = guessedRegion.value || "全部";
+    selectedRegion.value = regionTabs.value.includes(guessedRegion.value)
+      ? guessedRegion.value
+      : "全部";
   },
   { immediate: true },
 );
 
 watch(guessedRegion, (region) => {
   if (!userPickedRegion.value) {
-    selectedRegion.value = region || "全部";
+    selectedRegion.value = regionTabs.value.includes(region) ? region : "全部";
+  }
+});
+
+watch(regionTabs, (tabs) => {
+  if (!tabs.includes(selectedRegion.value)) {
+    selectedRegion.value = tabs.includes(guessedRegion.value) ? guessedRegion.value : "全部";
+  }
+});
+
+watch(pickerOpen, (open) => {
+  if (open) {
+    void syncRealityCatalog({ force: false, silent: true });
   }
 });
 
@@ -335,10 +376,11 @@ async function probeCurrentRegion() {
 
 function collectRecommendDomains() {
   const seen = new Set();
+  const groups = realityCatalog.value?.groups || [];
   const addRegion = (regionName) => {
-    const group = REALITY_DOMAIN_GROUPS.find(([name]) => name === regionName);
+    const group = groups.find((item) => item.region === regionName);
     if (!group) return;
-    for (const domain of group[1]) seen.add(domain);
+    for (const item of group.items || []) seen.add(item.domain);
   };
   if (selectedRegion.value !== "全部") {
     addRegion(selectedRegion.value);
@@ -347,7 +389,7 @@ function collectRecommendDomains() {
     addRegion(guessedRegion.value);
     addRegion("通用");
   } else {
-    for (const item of ALL_PRESETS) seen.add(item.domain);
+    for (const item of allPresets.value) seen.add(item.domain);
   }
   return [...seen];
 }
@@ -357,15 +399,16 @@ async function recommendFastest() {
   const domains = collectRecommendDomains();
   const results = await probeTargets(domains, "recommend");
   if (!results) return;
-  const best = results
+  const okItems = results
     .filter((item) => item.ok)
-    .sort((a, b) => (a.elapsedMs ?? Infinity) - (b.elapsedMs ?? Infinity))[0];
+    .sort((a, b) => (a.elapsedMs ?? Infinity) - (b.elapsedMs ?? Infinity));
+  const best = okItems.find((item) => !item.warnings?.length) || okItems[0];
   if (!best) {
     rpcError.value = "当前候选均未通过 TLS 1.3 + HTTP/2 验证，建议前往 Reality 筛选器扫描同网段";
     return;
   }
   selectCandidate(best.host, port);
-  const bestRegion = findRealityDomainRegion(best.host);
+  const bestRegion = findRealityDomainRegion(best.host, realityCatalog.value?.groups);
   if (selectedRegion.value !== "全部" && bestRegion && bestRegion !== selectedRegion.value) {
     selectedRegion.value = bestRegion;
     userPickedRegion.value = true;
@@ -473,7 +516,7 @@ function goToScanner() {
     <div v-if="pickerOpen" class="reality-picker">
       <div class="reality-regions" role="tablist" aria-label="按地区筛选 REALITY 候选域名">
         <button
-          v-for="region in REGION_TABS"
+          v-for="region in regionTabs"
           :key="region"
           type="button"
           class="reality-region-pill"
@@ -493,7 +536,7 @@ function goToScanner() {
           v-model="search"
           class="input small"
           type="search"
-          placeholder="筛选域名或地区"
+          placeholder="筛选域名、地区或站点说明"
         />
         <div class="reality-picker-buttons">
           <button
@@ -527,7 +570,13 @@ function goToScanner() {
           <div class="reality-candidate-main">
             <span class="reality-candidate-domain">{{ entry.domain }}</span>
             <span class="reality-candidate-meta">
-              {{ entry.region }}<template v-if="isSelectedDomain(entry.domain)"> · 已选用</template>
+              <template v-if="selectedRegion === '全部'">
+                {{ entry.desc ? `${entry.region} · ${entry.desc}` : entry.region }}
+              </template>
+              <template v-else>
+                {{ entry.desc || entry.region }}
+              </template>
+              <template v-if="isSelectedDomain(entry.domain)"> · 已选用</template>
             </span>
           </div>
           <span class="reality-probe-badge" :class="`is-${badgeForEntry(entry).tone}`">
@@ -538,12 +587,27 @@ function goToScanner() {
       <div v-else class="empty">没有匹配的候选域名。</div>
 
       <div class="reality-picker-foot">
-        <span class="reality-picker-note">
-          测速由节点 <strong>{{ currentNodeName }}</strong> 发起（端口 {{ targetPort }}），验证 TLS 1.3 与 HTTP/2。
-        </span>
-        <button type="button" class="button small ghost" @click="goToScanner">
-          去 Reality 筛选器扫描同网段 →
-        </button>
+        <div class="reality-picker-foot-meta">
+          <span class="reality-picker-note">
+            {{ catalogSummaryText }} · 节点 <strong>{{ currentNodeName }}</strong>（端口 {{ targetPort }}）
+          </span>
+          <span v-if="realityCatalogError" class="reality-picker-catalog-error">
+            同步失败（已沿用当前清单）：{{ realityCatalogError }}
+          </span>
+        </div>
+        <div class="reality-picker-foot-actions">
+          <button
+            type="button"
+            class="button small"
+            :disabled="realityCatalogSyncing"
+            @click="syncRealityCatalog({ force: true, silent: false })"
+          >
+            {{ realityCatalogSyncing ? "同步中…" : "同步最新清单" }}
+          </button>
+          <button type="button" class="button small ghost" @click="goToScanner">
+            去 Reality 筛选器扫描同网段 →
+          </button>
+        </div>
       </div>
     </div>
   </div>

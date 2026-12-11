@@ -89,18 +89,106 @@ export function parseRealityTargetOutput(output) {
   };
 }
 
-export const REALITY_DOMAIN_GROUPS = [
-  ["通用", ["addons.mozilla.org", "www.gentoo.org"]],
-  ["中国香港", ["www.hku.hk", "www.cityu.edu.hk"]],
-  ["中国台湾", ["www.evaair.com", "www.asus.com"]],
-  ["日本", ["www.sony.jp", "www.honda.co.jp"]],
-  ["新加坡", ["www.nus.edu.sg", "www.smu.edu.sg"]],
-  ["韩国", ["www.naver.com", "www.koreanair.com"]],
-  ["美国", ["www.stanford.edu", "www.harvard.edu"]],
-  ["加拿大", ["www.utoronto.ca", "www.ubc.ca"]],
-  ["英国", ["www.cam.ac.uk", "www.arm.com"]],
-  ["欧洲大陆", ["www.tudelft.nl", "www.kth.se"]],
-];
+export const REALITY_SNI_STATUS_URL =
+  "https://raw.githubusercontent.com/CatEacc/vps-xray-runbook/main/SNI_STATUS.md";
+export const REALITY_BUILTIN_UPDATED_AT = "2026-12-11 00:00 UTC+8";
+
+export const REALITY_BUILTIN_CATALOG = {
+  source: "builtin",
+  updatedAt: REALITY_BUILTIN_UPDATED_AT,
+  groups: [
+    {
+      region: "通用",
+      items: [
+        { domain: "www.openssl.org", desc: "OpenSSL 加密库官网", cdn: "Direct" },
+        { domain: "www.debian.org", desc: "Debian Linux 官网", cdn: "Direct" },
+        { domain: "www.postgresql.org", desc: "PostgreSQL 开源数据库", cdn: "Direct" },
+        { domain: "archlinux.org", desc: "Arch Linux 官网", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "中国香港",
+      items: [
+        { domain: "lib.hku.hk", desc: "香港大学图书馆", cdn: "Direct" },
+        { domain: "www.hkapa.edu", desc: "香港演艺学院", cdn: "Direct" },
+        { domain: "mirror.xtom.com.hk", desc: "香港 xTom 开源镜像站", cdn: "Direct" },
+        { domain: "mirror.hk.leaseweb.net", desc: "香港 Leaseweb 镜像站", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "中国台湾",
+      items: [
+        { domain: "www.twnic.tw", desc: "台湾网络信息中心", cdn: "Direct" },
+        { domain: "www.pccu.edu.tw", desc: "台湾中国文化大学", cdn: "Direct" },
+        { domain: "www.ncu.edu.tw", desc: "台湾中央大学", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "日本",
+      items: [
+        { domain: "www.yahoo.co.jp", desc: "日本雅虎门户", cdn: "Direct" },
+        { domain: "www.nii.ac.jp", desc: "日本国立信息学研究所", cdn: "Direct" },
+        { domain: "www.ynu.ac.jp", desc: "横滨国立大学", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "新加坡",
+      items: [
+        { domain: "mirror.sg.leaseweb.net", desc: "新加坡 Leaseweb 镜像站", cdn: "Direct" },
+        { domain: "mirror.freedif.org", desc: "新加坡 FreeDif 镜像站", cdn: "Direct" },
+        { domain: "mirror.sg.gs", desc: "新加坡 SG.GS 开源镜像", cdn: "Direct" },
+        { domain: "mirror.xtom.sg", desc: "新加坡 xTom 开源镜像", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "韩国",
+      items: [
+        { domain: "www.ruliweb.com", desc: "韩国 Ruliweb 门户", cdn: "Direct" },
+        { domain: "ftp.kaist.ac.kr", desc: "韩国 KAIST 开源镜像", cdn: "Direct" },
+        { domain: "www.cafe24.com", desc: "韩国 Cafe24 平台", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "美国",
+      items: [
+        { domain: "www.harvard.edu", desc: "哈佛大学官网", cdn: "Direct" },
+        { domain: "www.washington.edu", desc: "华盛顿大学官网", cdn: "Direct" },
+        { domain: "www.ufl.edu", desc: "佛罗里达大学官网", cdn: "Direct" },
+        { domain: "www.virginia.edu", desc: "弗吉尼亚大学官网", cdn: "Direct" },
+        { domain: "mirror.xtom.com", desc: "美国 xTom 开源镜像站", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "加拿大",
+      items: [
+        { domain: "www.uwo.ca", desc: "加拿大韦仕敦大学", cdn: "Direct" },
+        { domain: "www.torontomu.ca", desc: "多伦多都会大学", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "英国",
+      items: [
+        { domain: "www.st-andrews.ac.uk", desc: "英国圣安德鲁斯大学", cdn: "Direct" },
+        { domain: "www.kcl.ac.uk", desc: "伦敦国王学院", cdn: "Direct" },
+        { domain: "www.lse.ac.uk", desc: "伦敦政治经济学院", cdn: "Direct" },
+        { domain: "www.nottingham.ac.uk", desc: "英国诺丁汉大学", cdn: "Direct" },
+      ],
+    },
+    {
+      region: "欧洲大陆",
+      items: [
+        { domain: "www.hetzner.com", desc: "德国 Hetzner 官网", cdn: "Direct" },
+        { domain: "www.heise.de", desc: "德国 Heise 科技媒体", cdn: "Direct" },
+        { domain: "www.kth.se", desc: "瑞典皇家理工学院", cdn: "Direct" },
+      ],
+    },
+  ],
+};
+
+export const REALITY_DOMAIN_GROUPS = REALITY_BUILTIN_CATALOG.groups.map((group) => [
+  group.region,
+  group.items.map((item) => item.domain),
+]);
 
 const REGION_MATCHERS = [
   ["中国香港", /香港|(?:^|[^a-z])(?:hk|hkg|hong\s*kong)(?=[^a-z]|$)/i],
@@ -159,10 +247,119 @@ export function guessRealityRegion(nodeName) {
   return REGION_MATCHERS.find(([, pattern]) => pattern.test(text))?.[0] || "";
 }
 
-export function findRealityDomainRegion(domain) {
+export function findRealityDomainRegion(domain, groups = REALITY_DOMAIN_GROUPS) {
   const normalized = normalizeRealityDomain(domain);
-  if (!normalized) return "";
-  return REALITY_DOMAIN_GROUPS.find(([, domains]) => domains.includes(normalized))?.[0] || "";
+  if (!normalized || !Array.isArray(groups)) return "";
+  for (const group of groups) {
+    if (Array.isArray(group)) {
+      const [region, domains] = group;
+      if (Array.isArray(domains) && domains.includes(normalized)) return region || "";
+    } else if (group && Array.isArray(group.items)) {
+      if (group.items.some((item) => item?.domain === normalized)) return group.region || "";
+    }
+  }
+  return "";
+}
+
+const SNI_HEADING_REGION_MAP = [
+  [/(?:Global|通用)/i, "通用"],
+  [/(?:\(HK\)|香港)/i, "中国香港"],
+  [/(?:\(TW\)|台湾|台灣)/i, "中国台湾"],
+  [/(?:\(JP\)|日本)/i, "日本"],
+  [/(?:\(SG\)|新加坡)/i, "新加坡"],
+  [/(?:\(KR\)|韩国|韓國)/i, "韩国"],
+  [/(?:\(US\)|美国|美國)/i, "美国"],
+  [/(?:\(CA\)|加拿大)/i, "加拿大"],
+  [/(?:\(GB\)|\(UK\)|英国|英國)/i, "英国"],
+  [/(?:\(EU\)|欧洲|歐洲)/i, "欧洲大陆"],
+];
+
+function mapSniHeadingToRegion(heading) {
+  const raw = String(heading || "").trim();
+  const matched = SNI_HEADING_REGION_MAP.find(([pattern]) => pattern.test(raw));
+  if (matched) return matched[1];
+  const cleaned = raw.replace(/\s*[（(][^）)]*[）)]\s*$/, "").trim();
+  return cleaned || raw;
+}
+
+function stripMarkdownMarkup(value) {
+  return String(value || "").replace(/[*`]/g, "").trim();
+}
+
+export function parseSniStatusMarkdown(markdown) {
+  const text = String(markdown || "");
+  const updatedMatch = text.match(/最后巡检时间：\*{0,2}([^*\r\n（(]+)/);
+  const updatedAt = updatedMatch ? updatedMatch[1].trim() : "";
+
+  const groupMap = new Map();
+  let currentRegion = "";
+  let colIndex = { domain: 0, desc: 1, status: 2, cdn: 6 };
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("## ")) {
+      currentRegion = mapSniHeadingToRegion(line.slice(3));
+      colIndex = { domain: 0, desc: 1, status: 2, cdn: 6 };
+      continue;
+    }
+    if (!currentRegion || !line.startsWith("|")) continue;
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.length < 3) continue;
+    if (cells.every((cell) => /^:?-{2,}:?$/.test(cell))) continue;
+
+    if (cells.some((cell) => cell === "域名") && cells.some((cell) => cell === "状态")) {
+      colIndex = {
+        domain: Math.max(0, cells.indexOf("域名")),
+        desc: cells.indexOf("说明"),
+        status: Math.max(0, cells.indexOf("状态")),
+        cdn: cells.indexOf("CDN"),
+      };
+      continue;
+    }
+
+    const domain = normalizeRealityDomain(stripMarkdownMarkup(cells[colIndex.domain]));
+    const status = stripMarkdownMarkup(cells[colIndex.status]).toUpperCase();
+    if (!domain || status !== "PASS") continue;
+
+    const desc = colIndex.desc >= 0 ? stripMarkdownMarkup(cells[colIndex.desc]) : "";
+    const cdn = colIndex.cdn >= 0 ? stripMarkdownMarkup(cells[colIndex.cdn]) || "Direct" : "Direct";
+
+    if (!groupMap.has(currentRegion)) {
+      groupMap.set(currentRegion, new Map());
+    }
+    const itemsMap = groupMap.get(currentRegion);
+    if (!itemsMap.has(domain)) {
+      itemsMap.set(domain, { domain, desc, cdn });
+    }
+  }
+
+  const standardOrder = REALITY_BUILTIN_CATALOG.groups.map((group) => group.region);
+  const orderedRegions = [
+    ...standardOrder.filter((region) => groupMap.has(region)),
+    ...[...groupMap.keys()].filter((region) => !standardOrder.includes(region)),
+  ];
+
+  const groups = orderedRegions
+    .map((region) => ({
+      region,
+      items: [...groupMap.get(region).values()],
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const totalCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+  if (totalCount < 5) {
+    throw new Error("SNI_STATUS.md 格式无法识别或无可用 PASS 域名");
+  }
+
+  return {
+    source: "remote",
+    updatedAt,
+    syncedAt: Date.now(),
+    groups,
+  };
 }
 
 export function parseRealityCheckOutput(output) {
@@ -172,13 +369,38 @@ export function parseRealityCheckOutput(output) {
     if (!line.startsWith("NGP_TLS_ITEM=")) continue;
     const parts = line.slice("NGP_TLS_ITEM=".length).split("|");
     if (parts.length < 5) continue;
-    const [host, portText, status, alpn, elapsedText, ...rest] = parts;
+    const [host, portText, status, alpn, elapsedText] = parts;
+    let detail = "";
+    let httpCodeText = "";
+    let cdnText = "";
+    if (parts.length >= 8) {
+      detail = parts.slice(5, -2).join("|").trim();
+      httpCodeText = parts[parts.length - 2].trim();
+      cdnText = parts[parts.length - 1].trim();
+    } else if (parts.length === 7) {
+      detail = parts[5].trim();
+      httpCodeText = parts[6].trim();
+    } else {
+      detail = parts.slice(5).join("|").trim();
+    }
     const port = Number(portText);
     const elapsedSeconds = Number(elapsedText);
     const hasElapsed =
       (status === "ok" || status === "no_h2") &&
       elapsedText !== "" &&
       Number.isFinite(elapsedSeconds);
+    const parsedHttpCode = /^\d{3}$/.test(httpCodeText) ? Number(httpCodeText) : null;
+    const httpCode = parsedHttpCode && parsedHttpCode > 0 ? parsedHttpCode : null;
+    const cdn = cdnText;
+    const isRedirect = httpCode != null && [301, 302, 307, 308].includes(httpCode);
+    const hasPublicCdn = Boolean(cdn && cdn !== "Direct");
+    const warnings =
+      status === "ok"
+        ? [
+            hasPublicCdn ? `检测到 ${cdn} CDN` : "",
+            isRedirect ? `HTTP ${httpCode} 跳转` : "",
+          ].filter(Boolean)
+        : [];
     items.push({
       host: normalizeRealityDomain(host) || host,
       port: Number.isInteger(port) ? port : 0,
@@ -186,7 +408,12 @@ export function parseRealityCheckOutput(output) {
       ok: status === "ok",
       alpn: alpn || "none",
       elapsedMs: hasElapsed ? Math.round(elapsedSeconds * 1000) : null,
-      detail: rest.join("|").trim(),
+      detail,
+      httpCode,
+      cdn,
+      isRedirect,
+      hasPublicCdn,
+      warnings,
     });
   }
   return items;
@@ -196,12 +423,34 @@ export function formatRealityCheckStatus(item) {
   if (!item) return { tone: "idle", short: "未测", text: "" };
   const elapsedMs = item.elapsedMs ?? 0;
   switch (item.status) {
-    case "ok":
+    case "ok": {
+      const httpCode = Number.isInteger(item.httpCode) && item.httpCode > 0 ? item.httpCode : null;
+      const cdn = String(item.cdn || "").trim();
+      const isRedirect =
+        item.isRedirect === true || (httpCode != null && [301, 302, 307, 308].includes(httpCode));
+      const hasPublicCdn = item.hasPublicCdn === true || Boolean(cdn && cdn !== "Direct");
+      const warnings = Array.isArray(item.warnings)
+        ? item.warnings
+        : [
+            hasPublicCdn ? `检测到 ${cdn} CDN` : "",
+            isRedirect ? `HTTP ${httpCode} 跳转` : "",
+          ].filter(Boolean);
+      if (warnings.length) {
+        return {
+          tone: "warning",
+          short: `${elapsedMs} ms · ${hasPublicCdn ? cdn : `HTTP ${httpCode}`}`,
+          text: `证书有效 · TLS 1.3 · HTTP/2 · 建连 ${elapsedMs} ms（提示：${warnings.join("、")}，建议优先使用无跳转纯源站）`,
+        };
+      }
       return {
         tone: "ok",
         short: `${elapsedMs} ms`,
-        text: `证书有效 · TLS 1.3 · HTTP/2 · 建连 ${elapsedMs} ms`,
+        text:
+          cdn === "Direct"
+            ? `证书有效 · TLS 1.3 · HTTP/2 · 纯源站 · 建连 ${elapsedMs} ms`
+            : `证书有效 · TLS 1.3 · HTTP/2 · 建连 ${elapsedMs} ms`,
       };
+    }
     case "no_h2":
       return {
         tone: "error",

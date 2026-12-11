@@ -20,8 +20,13 @@ import {
   parseConfirmedXrayOutput,
 } from "./state";
 import { wrapExecuteCommand, validateExecuteRecord, collectSensitiveValues } from "./execution";
-import { normalizeRealityDomain, parseRealityCheckOutput } from "./realityTools";
+import {
+  normalizeRealityDomain,
+  parseRealityCheckOutput,
+  parseSniStatusMarkdown,
+} from "./realityTools";
 import realityCheckScript from "./scripts/reality_check.sh?raw";
+import realitySniFetchScript from "./scripts/reality_sni_fetch.sh?raw";
 
 export function createNodegetClient() {
   return new WebSocketRPCClient(resolveWsOrigin());
@@ -278,14 +283,15 @@ export async function checkRealityDomains(client, token, uuid, targets, options 
     if (!deduped.has(spec)) deduped.set(spec, spec);
   }
   const specs = [...deduped.values()];
-  if (specs.length > 24) throw new Error("单次最多同时验证 24 个目标");
+  if (specs.length > 45) throw new Error("单次最多同时验证 45 个目标");
+  const timeoutMs = specs.length > 12 ? 60000 : specs.length > 1 ? 45000 : 30000;
   const result = await runExecuteTask(
     client,
     token,
     uuid,
     "sh",
     ["-c", realityCheckScript, "reality-check", ...specs],
-    { timeoutMs: specs.length > 1 ? 45000 : 30000, ...options },
+    { timeoutMs, ...options },
   );
   const parsed = parseRealityCheckOutput(result.output);
   if (!parsed.length) throw new Error("节点未返回完整的 TLS 检查结果");
@@ -306,6 +312,21 @@ export async function checkRealityDomain(client, token, uuid, domain, port, opti
     options,
   );
   return item;
+}
+
+export async function fetchRealitySniStatusFromNode(client, token, uuid, options = {}) {
+  const result = await runExecuteTask(
+    client,
+    token,
+    uuid,
+    "sh",
+    ["-c", realitySniFetchScript, "reality-sni-fetch"],
+    { timeoutMs: 25000, ...options },
+  );
+  return {
+    ...parseSniStatusMarkdown(result.output),
+    via: "node",
+  };
 }
 
 export async function applyPortJump(client, token, uuid, payload, options = {}) {
